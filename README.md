@@ -47,7 +47,7 @@ curl localhost:3001/health               # {"ok":true,"redis":"PONG"}
 
 Open http://localhost:5173. The browser console should log `ws: {type: 'hello', ...}`.
 
-## What's a stub (your TODO list)
+## What needs to be done
 
 Every stub has a numbered `TODO` comment explaining exactly what to write, including the Redis commands. Suggested order:
 
