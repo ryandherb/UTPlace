@@ -1,24 +1,84 @@
 import { ServerMessage } from '@utplace/shared'
 
-/**
- * Open the live-update socket. Calls `onMessage` for every valid server message.
- * Returns a function that closes the socket.
- *
- * The basic connection works now (you'll see a "hello" message in the console).
- *
- * TODO:
- *  - Reconnect with backoff when the socket closes unexpectedly (server restart, wifi drop).
- *  - After reconnecting, re-fetch /api/canvas, since you may have missed pixels while offline.
- */
-export function connectSocket(onMessage: (msg: ServerMessage) => void): () => void {
+const INITIAL_BACKOFF_MS = 500
+const MAX_BACKOFF_MS = 30_000
+
+type SocketHandlers = {
+  /** Called for every valid server message. */
+  onMessage: (msg: ServerMessage) => void
+  /**
+   * Called when the socket reconnects after a drop (not on the first connect).
+   * Use it to re-fetch state that may have changed while offline, e.g. /api/canvas.
+   */
+  onReconnect?: () => void
+}
+
+export function connectSocket({ onMessage, onReconnect }: SocketHandlers): () => void {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-  const ws = new WebSocket(`${proto}://${location.host}/ws`)
+  const url = `${proto}://${location.host}/ws`
 
-  ws.addEventListener('message', (event) => {
-    const parsed = ServerMessage.safeParse(JSON.parse(event.data))
-    if (parsed.success) onMessage(parsed.data)
-    else console.warn('Unknown socket message', event.data)
-  })
+  let ws: WebSocket | null = null
+  let stopped = false
+  let hasConnected = false
+  let attempt = 0
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
 
-  return () => ws.close()
+  function connect() {
+    retryTimer = undefined
+    const socket = new WebSocket(url)
+    ws = socket
+
+    socket.addEventListener('open', () => {
+      attempt = 0
+      if (hasConnected) onReconnect?.()
+      hasConnected = true
+    })
+
+    socket.addEventListener('message', (event) => {
+      let data: unknown
+      try {
+        data = JSON.parse(event.data)
+      } catch {
+        console.warn('Malformed socket message', event.data)
+        return
+      }
+      const parsed = ServerMessage.safeParse(data)
+      if (parsed.success) onMessage(parsed.data)
+      else console.warn('Unknown socket message', event.data)
+    })
+
+    // 'close' fires after 'error' too, so reconnecting here covers both.
+    socket.addEventListener('close', () => {
+      if (stopped || ws !== socket) return
+      scheduleReconnect()
+    })
+  }
+
+  function scheduleReconnect() {
+    // Exponential backoff with full jitter, so clients don't all reconnect at once
+    // when the server comes back.
+    const cap = Math.min(MAX_BACKOFF_MS, INITIAL_BACKOFF_MS * 2 ** attempt)
+    const delay = Math.random() * cap
+    attempt++
+    retryTimer = setTimeout(connect, delay)
+  }
+
+  // Reconnect right away when the browser says the network is back,
+  // instead of waiting out a long backoff.
+  function handleOnline() {
+    if (stopped || retryTimer === undefined) return
+    clearTimeout(retryTimer)
+    attempt = 0
+    connect()
+  }
+  window.addEventListener('online', handleOnline)
+
+  connect()
+
+  return () => {
+    stopped = true
+    clearTimeout(retryTimer)
+    window.removeEventListener('online', handleOnline)
+    ws?.close()
+  }
 }
