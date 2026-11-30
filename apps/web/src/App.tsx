@@ -30,10 +30,18 @@ function App() {
   }, [])
 
   useEffect(() => {
-    return connectSocket((msg) => {
-      if (msg.type === 'pixel') {
-        canvasRef.current?.paintPixel(msg.x, msg.y, msg.color)
-      }
+    return connectSocket({
+      onMessage: (msg) => {
+        if (msg.type === 'pixel') {
+          canvasRef.current?.paintPixel(msg.x, msg.y, msg.color)
+        }
+      },
+      // Pixels placed while we were offline were never delivered; reload the full canvas.
+      onReconnect: () => {
+        getCanvas()
+          .then(setCanvas)
+          .catch((err) => console.error('GET /api/canvas failed after reconnect', err))
+      },
     })
   }, [])
 
