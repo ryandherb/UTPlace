@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { requestLink } from '../lib/api'
 
 /**
  * Email → magic link.
@@ -11,9 +12,16 @@ import { useState } from 'react'
 export function LoginForm() {
   const [email, setEmail] = useState('')
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    console.log('TODO: requestLink', email)
+    const res = await requestLink(email);
+
+    if(res){
+      alert("Link sent! Check your inbox.");
+      console.log(res);
+    } else {
+      alert("Failed to send link, please try again later!");
+    }
   }
 
   return (
