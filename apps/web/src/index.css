@@ -88,7 +88,23 @@ h1 {
 
 .login {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem;
+}
+
+.login-message {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.login-message--success {
+  color: #15803d;
+}
+
+.login-message--error {
+  flex-basis: 100%;
+  color: #b91c1c;
 }
 
 .login input,
