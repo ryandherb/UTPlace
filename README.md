@@ -51,13 +51,7 @@ Open http://localhost:5173. The browser console should log `ws: {type: 'hello', 
 
 Every stub has a numbered `TODO` comment explaining exactly what to write, including the Redis commands. Suggested order:
 
-1. **Show the canvas.** Implement `getCanvasBuffer()` in [canvas.ts](apps/server/src/canvas.ts) and `GET /api/canvas` in [routes/canvas.ts](apps/server/src/routes/canvas.ts). Then decode and draw it in [CanvasView.tsx](apps/web/src/components/CanvasView.tsx) and call `getCanvas()` in [App.tsx](apps/web/src/App.tsx).
-2. **Place pixels (no auth yet).** Implement `setPixel()` and steps 4–6 of [routes/pixel.ts](apps/server/src/routes/pixel.ts), and call `placePixel()` from `App.tsx`.
-3. **See other people's pixels live.** Paint `pixel` messages from the socket in `App.tsx`/`CanvasView`. The server side of this already works (`ws.ts`). Open two tabs to test.
-4. **Cooldown.** Implement [cooldown.ts](apps/server/src/cooldown.ts), make [CooldownTimer.tsx](apps/web/src/components/CooldownTimer.tsx) tick, and handle 429 responses.
-5. **Magic-link login.** Implement [auth.ts](apps/server/src/auth.ts), [routes/auth.ts](apps/server/src/routes/auth.ts), and [LoginForm.tsx](apps/web/src/components/LoginForm.tsx), then add steps 1–3 to the pixel route.
-6. **Zoom & pan** in `CanvasView`, plus socket reconnection in [socket.ts](apps/web/src/lib/socket.ts).
-7. **Deploy** (see below).
+1. **Deploy** (see below).
 
 ## Scripts (root)
 
