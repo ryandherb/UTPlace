@@ -1,5 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { PlacePixelBody } from '@utplace/shared'
+import { setPixel } from '../canvas'
+import { publishPixel } from '../ws'
 
 /** POST /api/pixel { x, y, color }: place one pixel. */
 export async function pixelRoutes(app: FastifyInstance) {
@@ -17,9 +19,11 @@ export async function pixelRoutes(app: FastifyInstance) {
     //     if (!user) return reply.code(401).send({ error: 'Not logged in' })
     //  2. const cd = await tryConsume(user.id)            (../cooldown.ts)
     //  3. if (!cd.ok) return reply.code(429).send({ ok: false, nextPlaceAt: cd.nextPlaceAt })
-    //  4. await setPixel(x, y, color)                     (../canvas.ts)
-    //  5. await publishPixel(x, y, color)                 (../ws.ts), which pushes it to every browser
-    //  6. return { ok: true, nextPlaceAt: cd.nextPlaceAt } satisfies PlacePixelResponse
-    return reply.code(501).send({ error: 'POST /api/pixel not implemented' })
+    //  6. return { ok: true, nextPlaceAt: cd.nextPlaceAt } satisfies PlacePixelResponse 
+
+    await setPixel(x, y, color); 
+    await publishPixel(x, y, color); 
+
+    return {ok: true}
   })
 }
