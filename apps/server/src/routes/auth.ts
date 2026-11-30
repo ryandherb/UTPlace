@@ -1,52 +1,47 @@
 import type { FastifyInstance } from 'fastify'
-import { MeResponse, RequestLinkBody } from '@utplace/shared'
-import { consumeMagicToken, createMagicToken, createSession, destroySession, getSessionUser, isAllowedEmail, SESSION_COOKIE, SESSION_TTL_SECONDS } from '../auth'
-import { env, isProd } from '../env'
+import { ExchangeBody, MeResponse } from '@utplace/shared'
+import { createSession, destroySession, getSessionUser, isAllowedEmail, SESSION_COOKIE, SESSION_TTL_SECONDS } from '../auth'
+import { isProd } from '../env'
 import { getNextPlaceAt } from '../cooldown'
-import { sendMagicLink } from '../email'
+import { supabase } from '../supabase'
 
 /**
- * Magic-link flow:
- *   1. POST /auth/request-link {email}  → server emails  APP_URL/auth/verify?token=...
- *   2. GET  /auth/verify?token=...       → sets session cookie, redirects to APP_URL
- *   3. GET  /api/me                      → who am I + cooldown
- *   4. POST /auth/logout                 → clears session
+ * Email/password auth is handled by Supabase in the browser (sign up, confirm email,
+ * sign in, reset password). The server only swaps a Supabase access token for its own
+ * session cookie, so the rest of the app keeps using Redis sessions:
+ *   1. POST /auth/exchange {accessToken} → verifies with Supabase, sets session cookie
+ *   2. GET  /api/me                      → who am I + cooldown
+ *   3. POST /auth/logout                 → clears session
  */
 export async function authRoutes(app: FastifyInstance) {
-  app.post('/auth/request-link', async (req, reply) => {
-    const parsed = RequestLinkBody.safeParse(req.body)
-    if (!parsed.success) return reply.code(400).send({ error: 'Invalid email' })
+  app.post('/auth/exchange', async (req, reply) => {
+    const parsed = ExchangeBody.safeParse(req.body)
+    if (!parsed.success) return reply.code(400).send({ error: 'Missing access token' })
 
-    //  Later: rate-limit this route per IP/email so it can't be used to spam inboxes.
-
-    if (!isAllowedEmail(parsed.data.email)) {
-      return reply.code(403).send({ error: 'Use your college email.' });
+    const { data, error } = await supabase.auth.getUser(parsed.data.accessToken)
+    const user = data.user
+    if (error || !user?.email) {
+      return reply.code(401).send({ error: 'Invalid or expired login. Please sign in again.' })
     }
 
-    const token = await createMagicToken(parsed.data.email);
-    const link = `${env.APP_URL}/auth/verify?token=${token}`
-
-    await sendMagicLink(parsed.data.email, link, req.log); 
-
-    return { ok: true }
-  })
-
-  app.get('/auth/verify', async (req, reply) => {
-    const { token } = req.query as { token?: string }
-    const email = token && await consumeMagicToken(token);
-
-    if (!email) {
-      return reply.code(400).send({ error: 'Link expired or invalid.' });
+    if (!user.email_confirmed_at) {
+      return reply.code(403).send({ error: 'Confirm your email first. Check your inbox.' })
     }
 
-    const sessionId = await createSession({ id: email, email });
+    // The Supabase signup hook should already block other domains; check again here so a
+    // misconfigured hook can never hand out a UTPlace session.
+    if (!isAllowedEmail(user.email)) {
+      return reply.code(403).send({ error: 'Use your college email.' })
+    }
+
+    const sessionId = await createSession({ id: user.id, email: user.email.toLowerCase() })
 
     reply.setCookie(SESSION_COOKIE, sessionId, {
       path: '/', httpOnly: true, sameSite: 'lax', secure: isProd, signed: true,
       maxAge: SESSION_TTL_SECONDS,
     })
 
-    return reply.redirect(env.APP_URL);
+    return { ok: true }
   })
 
   app.get('/api/me', async (req, _reply) => {

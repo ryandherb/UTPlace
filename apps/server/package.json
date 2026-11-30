@@ -12,6 +12,7 @@
   "dependencies": {
     "@fastify/cookie": "^11.0.2",
     "@fastify/websocket": "^11.0.2",
+    "@supabase/supabase-js": "^2.49.0",
     "@utplace/shared": "*",
     "fastify": "^5.2.0",
     "ioredis": "^5.4.2",

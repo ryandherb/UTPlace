@@ -14,7 +14,6 @@ export const subscriber = new Redis(env.REDIS_URL)
 export const keys = {
   canvas: 'canvas',
   cooldown: (userId: string) => `cooldown:${userId}`,
-  magic: (token: string) => `magic:${token}`,
   session: (sessionId: string) => `session:${sessionId}`,
   /** Pub/sub channel that carries pixel updates between server instances. */
   pixelChannel: 'pixels',

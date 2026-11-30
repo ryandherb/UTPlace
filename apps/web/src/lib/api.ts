@@ -1,4 +1,4 @@
-import type { MeResponse, PlacePixelBody, PlacePixelResponse } from '@utplace/shared'
+import type { ExchangeBody, MeResponse, PlacePixelBody, PlacePixelResponse } from '@utplace/shared'
 
 /** Thin typed wrappers around the server's HTTP API. All calls are same-origin (Vite proxies them). */
 
@@ -31,12 +31,14 @@ export async function getMe(): Promise<MeResponse> {
   return json(await fetch('/api/me'))
 }
 
-export async function requestLink(email: string): Promise<{ ok: boolean }> {
+/** Swap a Supabase access token for the server's session cookie. */
+export async function exchange(accessToken: string): Promise<{ ok: boolean }> {
+  const body: ExchangeBody = { accessToken }
   return json(
-    await fetch('/auth/request-link', {
+    await fetch('/auth/exchange', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email }),
+      body: JSON.stringify(body),
     }),
   )
 }

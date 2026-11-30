@@ -1,54 +1,112 @@
 import { useState } from 'react'
-import { requestLink } from '../lib/api'
+import { exchange } from '../lib/api'
+import { supabase } from '../lib/supabase'
 
 /**
- * Email → magic link.
- * In dev, the link is printed in the server terminal instead of emailed.
+ * Email + password via Supabase. The email is confirmed once at sign-up; after that,
+ * signing in sends no email. A successful sign-in is swapped for the server's session
+ * cookie (POST /auth/exchange).
  */
+
+type Mode = 'signin' | 'signup' | 'forgot'
 
 type Status =
   | { kind: 'idle' }
   | { kind: 'sending' }
-  | { kind: 'sent' }
+  | { kind: 'sent'; message: string }
   | { kind: 'error'; message: string }
 
-export function LoginForm() {
+/** Turn Supabase / server errors into something a student can act on. */
+function describeError(err: unknown): string {
+  const e = err as { code?: string; status?: number; message?: string }
+  if (e.code === 'email_not_confirmed') return 'Confirm your email first. Check your inbox.'
+  if (e.code === 'invalid_credentials') return 'Wrong email or password.'
+  if (e.code === 'over_email_send_rate_limit' || e.status === 429)
+    return 'Too many attempts. Wait a bit and try again.'
+  return e.message || 'Something went wrong. Please try again.'
+}
+
+/** Sign in to the server using the current Supabase session. */
+async function exchangeCurrentSession(): Promise<void> {
+  const { data } = await supabase.auth.getSession()
+  if (!data.session) throw new Error('Sign-in failed. Please try again.')
+  await exchange(data.session.access_token)
+}
+
+interface LoginFormProps {
+  onLoggedIn: () => void
+  /** Message to show on load, e.g. an expired confirmation link. */
+  notice?: string | null
+}
+
+export function LoginForm({ onLoggedIn, notice }: LoginFormProps) {
+  const [mode, setMode] = useState<Mode>('signin')
   const [email, setEmail] = useState('')
-  const [status, setStatus] = useState<Status>({ kind: 'idle' })
+  const [password, setPassword] = useState('')
+  const [status, setStatus] = useState<Status>(
+    notice ? { kind: 'error', message: notice } : { kind: 'idle' },
+  )
+
+  function switchMode(next: Mode) {
+    setMode(next)
+    setStatus({ kind: 'idle' })
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setStatus({ kind: 'sending' })
     try {
-      await requestLink(email)
-      setStatus({ kind: 'sent' })
-    } catch (err) {
-      const { status, message } = err as Error & { status?: number }
-      setStatus({
-        kind: 'error',
-        message:
-          status === 403
-            ? 'That email domain isn’t allowed. Use your college email.'
-            : message || 'Failed to send link, please try again later.',
+      if (mode === 'signin') {
+        const { error } = await supabase.auth.signInWithPassword({ email, password })
+        if (error) throw error
+        await exchangeCurrentSession()
+        onLoggedIn()
+        return
+      }
+      if (mode === 'signup') {
+        const { error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { emailRedirectTo: window.location.origin },
+        })
+        if (error) throw error
+        setStatus({ kind: 'sent', message: `Check ${email} for a link to confirm your account.` })
+        return
+      }
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: window.location.origin,
       })
+      if (error) throw error
+      setStatus({ kind: 'sent', message: `If ${email} has an account, a reset link is on its way.` })
+    } catch (err) {
+      setStatus({ kind: 'error', message: describeError(err) })
     }
   }
 
   if (status.kind === 'sent') {
     return (
       <p className="login-message login-message--success" role="status">
-        Link sent to {email}! Check your inbox.
+        {status.message}{' '}
+        <button type="button" className="link-button" onClick={() => switchMode('signin')}>
+          Back to sign in
+        </button>
       </p>
     )
   }
 
   const sending = status.kind === 'sending'
+  const submitLabel = {
+    signin: sending ? 'Signing in…' : 'Sign in',
+    signup: sending ? 'Creating…' : 'Create account',
+    forgot: sending ? 'Sending…' : 'Send reset link',
+  }[mode]
 
   return (
     <form className="login" onSubmit={handleSubmit}>
       <input
         type="email"
         placeholder="you@college.edu"
+        autoComplete="email"
         value={email}
         onChange={(e) => {
           setEmail(e.target.value)
@@ -57,8 +115,84 @@ export function LoginForm() {
         disabled={sending}
         required
       />
+      {mode !== 'forgot' && (
+        <input
+          type="password"
+          placeholder="Password"
+          autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+          minLength={mode === 'signup' ? 8 : undefined}
+          value={password}
+          onChange={(e) => {
+            setPassword(e.target.value)
+            if (status.kind === 'error') setStatus({ kind: 'idle' })
+          }}
+          disabled={sending}
+          required
+        />
+      )}
       <button type="submit" disabled={sending}>
-        {sending ? 'Sending…' : 'Send login link'}
+        {submitLabel}
+      </button>
+      <span className="login-links">
+        {mode !== 'signin' && (
+          <button type="button" className="link-button" onClick={() => switchMode('signin')}>
+            Sign in
+          </button>
+        )}
+        {mode !== 'signup' && (
+          <button type="button" className="link-button" onClick={() => switchMode('signup')}>
+            Create account
+          </button>
+        )}
+        {mode !== 'forgot' && (
+          <button type="button" className="link-button" onClick={() => switchMode('forgot')}>
+            Forgot password?
+          </button>
+        )}
+      </span>
+      {status.kind === 'error' && (
+        <p className="login-message login-message--error" role="alert">
+          {status.message}
+        </p>
+      )}
+    </form>
+  )
+}
+
+/** Shown after opening a password-reset link: set a new password, then sign in. */
+export function NewPasswordForm({ onLoggedIn }: { onLoggedIn: () => void }) {
+  const [password, setPassword] = useState('')
+  const [status, setStatus] = useState<Status>({ kind: 'idle' })
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    setStatus({ kind: 'sending' })
+    try {
+      const { error } = await supabase.auth.updateUser({ password })
+      if (error) throw error
+      await exchangeCurrentSession()
+      onLoggedIn()
+    } catch (err) {
+      setStatus({ kind: 'error', message: describeError(err) })
+    }
+  }
+
+  const sending = status.kind === 'sending'
+
+  return (
+    <form className="login" onSubmit={handleSubmit}>
+      <input
+        type="password"
+        placeholder="New password"
+        autoComplete="new-password"
+        minLength={8}
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        disabled={sending}
+        required
+      />
+      <button type="submit" disabled={sending}>
+        {sending ? 'Saving…' : 'Set new password'}
       </button>
       {status.kind === 'error' && (
         <p className="login-message login-message--error" role="alert">

@@ -60,10 +60,11 @@ export const PlacePixelResponse = z.object({
 })
 export type PlacePixelResponse = z.infer<typeof PlacePixelResponse>
 
-export const RequestLinkBody = z.object({
-  email: z.string().email(),
+/** POST /auth/exchange: trade a Supabase access token for a UTPlace session cookie. */
+export const ExchangeBody = z.object({
+  accessToken: z.string().min(1),
 })
-export type RequestLinkBody = z.infer<typeof RequestLinkBody>
+export type ExchangeBody = z.infer<typeof ExchangeBody>
 
 export const MeResponse = z.object({
   user: z

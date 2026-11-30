@@ -4,11 +4,10 @@ import { env } from './env.ts'
 import { keys, redis } from './redis.ts'
 
 export const SESSION_COOKIE = 'utplace_session'
-export const MAGIC_LINK_TTL_SECONDS = 15 * 60
 export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
 
 export interface User {
-  /** Stable id; using the lowercased email is fine to start. */
+  /** Supabase auth user id (UUID). */
   id: string
   email: string
 }
@@ -21,23 +20,6 @@ export function randomToken(bytes = 32): string {
 /** Is this an allowed college address? (Works as-is.) */
 export function isAllowedEmail(email: string): boolean {
   return email.toLowerCase().endsWith(`@${env.ALLOWED_EMAIL_DOMAIN.toLowerCase()}`)
-}
-
-/**
- * Create a one-time login token for an email.
- */
-export async function createMagicToken(email: string): Promise<string> {
-  const token = randomToken();
-  await redis.set(keys.magic(token), email.toLowerCase(), 'EX', MAGIC_LINK_TTL_SECONDS);
-  return token;
-}
-
-/**
- * Exchange a magic token for its email, deleting it so it can't be reused.
- */
-export async function consumeMagicToken(token: string): Promise<string | null> {
-  const email = await redis.getdel(keys.magic(token));
-  return email ?? null;
 }
 
 /**

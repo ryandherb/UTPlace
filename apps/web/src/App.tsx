@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { type CanvasHandle, CanvasView } from './components/CanvasView.tsx'
 import { Palette } from './components/Palette.tsx'
 import { CooldownTimer } from './components/CooldownTimer.tsx'
-import { LoginForm } from './components/LoginForm.tsx'
+import { LoginForm, NewPasswordForm } from './components/LoginForm.tsx'
 import { connectSocket } from './lib/socket.ts'
-import { getCanvas, getMe, placePixel } from './lib/api.ts'
+import { exchange, getCanvas, getMe, logout, placePixel } from './lib/api.ts'
+import { clearAuthHash, supabase, urlAuthError, urlAuthType } from './lib/supabase.ts'
 
 type ApiError = Error & { status?: number; body?: { nextPlaceAt?: number } }
 
@@ -13,19 +14,61 @@ function App() {
   const [color, setColor] = useState(3)
   const [nextPlaceAt, setNextPlaceAt] = useState(0)
   const [showLoginForm, setShowLoginForm] = useState<boolean>(false)
+  const [userEmail, setUserEmail] = useState<string | null>(null)
+  const [settingPassword, setSettingPassword] = useState(false)
+  const [authNotice, setAuthNotice] = useState<string | null>(urlAuthError)
 
   const canvasRef = useRef<CanvasHandle>(null)
 
+  async function refreshMe() {
+    try {
+      const me = await getMe()
+      setUserEmail(me.user?.email ?? null)
+      setShowLoginForm(!me.user)
+      setNextPlaceAt(me.nextPlaceAt)
+    } catch (err) {
+      console.error('GET /api/me failed', err)
+      setShowLoginForm(true)
+    }
+  }
+
+  function handleLoggedIn() {
+    setSettingPassword(false)
+    setAuthNotice(null)
+    clearAuthHash()
+    void refreshMe()
+  }
+
+  async function handleLogout() {
+    await logout()
+    setUserEmail(null)
+    setShowLoginForm(true)
+    setNextPlaceAt(0)
+  }
+
   useEffect(() => {
-    getMe()
-      .then((me) => {
-        setShowLoginForm(!me.user)
-        setNextPlaceAt(me.nextPlaceAt)
+    // The Supabase client never persists sessions, so a session here can only come from
+    // an email link in the URL: a confirmed sign-up (log straight in) or a password reset.
+    supabase.auth
+      .getSession()
+      .then(async ({ data }) => {
+        const session = data.session
+        if (!session) {
+          clearAuthHash()
+          return
+        }
+        if (urlAuthType === 'recovery') {
+          setSettingPassword(true)
+          return
+        }
+        try {
+          await exchange(session.access_token)
+        } catch (err) {
+          setAuthNotice((err as Error).message)
+        }
+        clearAuthHash()
       })
-      .catch((err) => {
-        console.error('GET /api/me failed', err)
-        setShowLoginForm(true)
-      })
+      .finally(() => refreshMe())
     getCanvas().then(setCanvas)
   }, [])
 
@@ -65,7 +108,20 @@ function App() {
     <div className="app">
       <header>
         <h1>UTPlace</h1>
-        {showLoginForm && <LoginForm />}
+        {settingPassword ? (
+          <NewPasswordForm onLoggedIn={handleLoggedIn} />
+        ) : showLoginForm ? (
+          <LoginForm key={authNotice ?? ''} onLoggedIn={handleLoggedIn} notice={authNotice} />
+        ) : (
+          userEmail && (
+            <div className="account">
+              <span>{userEmail}</span>
+              <button type="button" className="link-button" onClick={handleLogout}>
+                Log out
+              </button>
+            </div>
+          )
+        )}
       </header>
       <CanvasView ref={canvasRef} data={canvas} onPixelClick={handlePixelClick} />
       <footer>

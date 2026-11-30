@@ -12,7 +12,9 @@ const Env = z.object({
     .default('dev-only-secret-dev-only-secret-dev-only'),
   COOLDOWN_SECONDS: z.coerce.number().int().positive().default(DEFAULT_COOLDOWN_SECONDS),
   APP_URL: z.string().url().default('http://localhost:5173'),
-  RESEND_API_KEY: z.string().optional(),
+  SUPABASE_URL: z.string().url(),
+  /** Publishable (anon) key: only used to verify access tokens, never a secret key. */
+  SUPABASE_PUBLISHABLE_KEY: z.string().min(1),
   NODE_ENV: z.string().default('development'),
 })
 

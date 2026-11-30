@@ -112,3 +112,26 @@ h1 {
   font: inherit;
   padding: 0.35rem 0.6rem;
 }
+
+.login-links {
+  display: flex;
+  gap: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.link-button {
+  font: inherit;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #2563eb;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.account {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.875rem;
+}
