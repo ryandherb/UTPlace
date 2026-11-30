@@ -49,9 +49,10 @@ Open http://localhost:5173. The browser console should log `ws: {type: 'hello', 
 
 ## What needs to be done
 
-Every stub has a numbered `TODO` comment explaining exactly what to write, including the Redis commands. Suggested order:
-
-1. **Deploy** (see below).
+1. **Moderation** Enable moderation such as deleting pixel sections, refreshing canvas to blank, resizing, etc.
+2. **Real Email** add Resend in [email.ts](apps/server/src/email.ts) and rate-limit `/auth/request-link`
+3. **Postgres** for user accounts and full pixel history (timelapse replays, moderation)
+4. **Deploy** (see below).
 
 ## Scripts (root)
 
@@ -65,5 +66,4 @@ Every stub has a numbered `TODO` comment explaining exactly what to write, inclu
 
 - **Real email:** add Resend in [email.ts](apps/server/src/email.ts) and rate-limit `/auth/request-link`.
 - **Postgres** for user accounts and full pixel history (timelapse replays, finding vandals).
-- **Moderation:** an admin route to wipe a region or ban a user.
 - **Deploy:** one small VM (Fly.io, Railway, or a campus server) runs the Node server plus managed Redis. Serve the built `apps/web/dist` from the same domain (a reverse proxy, or `@fastify/static`) so cookies and WebSockets need no CORS setup.
