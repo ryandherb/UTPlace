@@ -1,0 +1,36 @@
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import websocket from '@fastify/websocket'
+import { env } from './env.ts'
+import { redis, subscriber } from './redis.ts'
+import { registerWebSocket } from './ws.ts'
+import { healthRoutes } from './routes/health.ts'
+import { canvasRoutes } from './routes/canvas.ts'
+import { pixelRoutes } from './routes/pixel.ts'
+import { authRoutes } from './routes/auth.ts'
+
+const app = Fastify({
+  logger: {
+    level: 'info',
+  },
+})
+
+await app.register(cookie, { secret: env.SESSION_SECRET })
+await app.register(websocket)
+
+await registerWebSocket(app)
+await app.register(healthRoutes)
+await app.register(canvasRoutes)
+await app.register(pixelRoutes)
+await app.register(authRoutes)
+
+const shutdown = async () => {
+  await app.close()
+  redis.disconnect()
+  subscriber.disconnect()
+  process.exit(0)
+}
+process.on('SIGINT', shutdown)
+process.on('SIGTERM', shutdown)
+
+await app.listen({ port: env.PORT, host: '0.0.0.0' })

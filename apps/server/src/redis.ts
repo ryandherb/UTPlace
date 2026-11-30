@@ -1,0 +1,21 @@
+import { Redis } from 'ioredis'
+import { env } from './env.ts'
+
+/** Main client for normal commands (GET, SET, BITFIELD, PUBLISH, ...). */
+export const redis = new Redis(env.REDIS_URL)
+
+/**
+ * A connection in SUBSCRIBE mode can't run other commands,
+ * so pub/sub gets its own dedicated client.
+ */
+export const subscriber = new Redis(env.REDIS_URL)
+
+/** Redis key names, kept in one place so they're easy to find. */
+export const keys = {
+  canvas: 'canvas',
+  cooldown: (userId: string) => `cooldown:${userId}`,
+  magic: (token: string) => `magic:${token}`,
+  session: (sessionId: string) => `session:${sessionId}`,
+  /** Pub/sub channel that carries pixel updates between server instances. */
+  pixelChannel: 'pixels',
+} as const

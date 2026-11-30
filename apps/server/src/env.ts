@@ -1,0 +1,20 @@
+import { z } from 'zod'
+import { DEFAULT_COOLDOWN_SECONDS } from '@utplace/shared'
+
+/** Validated environment. Crashes at startup with a clear message if something is missing. */
+const Env = z.object({
+  PORT: z.coerce.number().default(3001),
+  REDIS_URL: z.string().default('redis://localhost:6379'),
+  ALLOWED_EMAIL_DOMAIN: z.string().default('utexas.edu'),
+  SESSION_SECRET: z
+    .string()
+    .min(32, 'SESSION_SECRET must be at least 32 chars')
+    .default('dev-only-secret-dev-only-secret-dev-only'),
+  COOLDOWN_SECONDS: z.coerce.number().int().positive().default(DEFAULT_COOLDOWN_SECONDS),
+  APP_URL: z.string().url().default('http://localhost:5173'),
+  RESEND_API_KEY: z.string().optional(),
+  NODE_ENV: z.string().default('development'),
+})
+
+export const env = Env.parse(process.env)
+export const isProd = env.NODE_ENV === 'production'

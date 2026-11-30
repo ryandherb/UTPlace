@@ -1,0 +1,97 @@
+/**
+ * Code shared by the web app and the server.
+ * Anything both sides must agree on (sizes, colors, message shapes) lives here.
+ */
+import { z } from 'zod'
+
+// ---------------------------------------------------------------------------
+// Canvas constants
+// ---------------------------------------------------------------------------
+
+/** Start small; 1000x1000 works fine too (500 KB in Redis at 4 bits/pixel). */
+export const CANVAS_WIDTH = 500
+export const CANVAS_HEIGHT = 500
+
+/** Bits per pixel in the Redis bitfield. 4 bits -> 16 colors. */
+export const BITS_PER_PIXEL = 4
+
+/** Index in this array == color value stored in Redis. Max 2^BITS_PER_PIXEL entries. */
+export const PALETTE = [
+  '#FFFFFF', // 0 white (default / empty)
+  '#E4E4E4', // 1 light gray
+  '#888888', // 2 gray
+  '#222222', // 3 black
+  '#FFA7D1', // 4 pink
+  '#E50000', // 5 red
+  '#E59500', // 6 orange
+  '#A06A42', // 7 brown
+  '#E5D900', // 8 yellow
+  '#94E044', // 9 light green
+  '#02BE01', // 10 green
+  '#00D3DD', // 11 cyan
+  '#0083C7', // 12 blue
+  '#0000EA', // 13 dark blue
+  '#CF6EE4', // 14 light purple
+  '#820080', // 15 purple
+] as const
+
+export const DEFAULT_COOLDOWN_SECONDS = 300
+
+/** Pixel (x, y) -> index into the flat bitfield (row-major). */
+export function pixelIndex(x: number, y: number): number {
+  return y * CANVAS_WIDTH + x
+}
+
+// ---------------------------------------------------------------------------
+// HTTP request / response shapes
+// ---------------------------------------------------------------------------
+
+export const PlacePixelBody = z.object({
+  x: z.number().int().min(0).max(CANVAS_WIDTH - 1),
+  y: z.number().int().min(0).max(CANVAS_HEIGHT - 1),
+  color: z.number().int().min(0).max(PALETTE.length - 1),
+})
+export type PlacePixelBody = z.infer<typeof PlacePixelBody>
+
+export const PlacePixelResponse = z.object({
+  ok: z.boolean(),
+  /** Unix ms timestamp when the user may place again. */
+  nextPlaceAt: z.number(),
+})
+export type PlacePixelResponse = z.infer<typeof PlacePixelResponse>
+
+export const RequestLinkBody = z.object({
+  email: z.string().email(),
+})
+export type RequestLinkBody = z.infer<typeof RequestLinkBody>
+
+export const MeResponse = z.object({
+  user: z
+    .object({
+      id: z.string(),
+      email: z.string(),
+    })
+    .nullable(),
+  /** Unix ms timestamp; 0 if the user can place now. */
+  nextPlaceAt: z.number(),
+})
+export type MeResponse = z.infer<typeof MeResponse>
+
+// ---------------------------------------------------------------------------
+// WebSocket messages (server -> client)
+// ---------------------------------------------------------------------------
+
+export const ServerMessage = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('pixel'),
+    x: z.number(),
+    y: z.number(),
+    color: z.number(),
+  }),
+  z.object({
+    type: z.literal('hello'),
+    /** Number of currently connected clients. */
+    online: z.number(),
+  }),
+])
+export type ServerMessage = z.infer<typeof ServerMessage>

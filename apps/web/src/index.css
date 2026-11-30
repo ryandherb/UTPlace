@@ -1,0 +1,85 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #111;
+  background: #f4f4f5;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+.app {
+  height: 100vh;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+
+header,
+footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  background: #fff;
+  border-bottom: 1px solid #e4e4e7;
+}
+
+footer {
+  border-top: 1px solid #e4e4e7;
+  border-bottom: none;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.canvas-wrap {
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.board {
+  width: min(80vh, 90vw);
+  aspect-ratio: 1;
+  background: #fff;
+  image-rendering: pixelated;
+  box-shadow: 0 0 0 1px #d4d4d8;
+  cursor: crosshair;
+}
+
+.palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.swatch {
+  width: 28px;
+  height: 28px;
+  border: 1px solid #d4d4d8;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.swatch.selected {
+  outline: 3px solid #111;
+  outline-offset: 1px;
+}
+
+.login {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.login input,
+.login button {
+  font: inherit;
+  padding: 0.35rem 0.6rem;
+}
