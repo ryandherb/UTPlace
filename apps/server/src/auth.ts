@@ -25,58 +25,55 @@ export function isAllowedEmail(email: string): boolean {
 
 /**
  * Create a one-time login token for an email.
- *
- * TODO:
- *  1. const token = randomToken()
- *  2. await redis.set(keys.magic(token), email.toLowerCase(), 'EX', MAGIC_LINK_TTL_SECONDS)
- *  3. return token
  */
 export async function createMagicToken(email: string): Promise<string> {
-  void email
-  void redis
-  throw new Error('createMagicToken not implemented')
+  const token = randomToken();
+  await redis.set(keys.magic(token), email.toLowerCase(), 'EX', MAGIC_LINK_TTL_SECONDS);
+  return token;
 }
 
 /**
  * Exchange a magic token for its email, deleting it so it can't be reused.
- *
- * TODO:
- *  `const email = await redis.getdel(keys.magic(token))`; GETDEL is atomic, so a link works exactly once.
- *  return email (or null if expired/unknown)
  */
 export async function consumeMagicToken(token: string): Promise<string | null> {
-  void keys.magic(token)
-  throw new Error('consumeMagicToken not implemented')
+  const email = await redis.getdel(keys.magic(token));
+  return email ?? null;
 }
 
 /**
  * Create a session for a user and return its id (goes in the cookie).
- *
- * TODO:
- *  1. const sessionId = randomToken()
- *  2. await redis.set(keys.session(sessionId), JSON.stringify(user), 'EX', SESSION_TTL_SECONDS)
- *  3. return sessionId
  */
 export async function createSession(user: User): Promise<string> {
-  void user
-  throw new Error('createSession not implemented')
+  const sessionId = randomToken();
+  await redis.set(keys.session(sessionId), JSON.stringify(user), 'EX', SESSION_TTL_SECONDS);
+  return sessionId;
 }
 
 /**
  * Look up the logged-in user from the request's signed session cookie.
- *
- * TODO:
- *  1. const raw = req.cookies[SESSION_COOKIE]; if missing → null
- *  2. const { valid, value } = req.unsignCookie(raw); if !valid → null
- *  3. const json = await redis.get(keys.session(value)); if null → null
- *  4. return JSON.parse(json) as User
  */
 export async function getSessionUser(req: FastifyRequest): Promise<User | null> {
-  void req
-  return null
+  const raw = req.cookies[SESSION_COOKIE];
+
+  if (!raw) {
+    return null;
+  }
+
+  const { valid, value } = req.unsignCookie(raw);
+
+  if (!valid) {
+    return null;
+  }
+
+  const json = await redis.get(keys.session(value));
+
+  if (!json) {
+    return null;
+  }
+
+  return JSON.parse(json) as User; 
 }
 
-/** TODO: delete keys.session(sessionId) on logout. */
 export async function destroySession(sessionId: string): Promise<void> {
-  void keys.session(sessionId)
+  await redis.del(keys.session(sessionId)); 
 }

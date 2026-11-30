@@ -1,7 +1,9 @@
 import type { FastifyInstance } from 'fastify'
-import { PlacePixelBody } from '@utplace/shared'
+import { PlacePixelBody, PlacePixelResponse } from '@utplace/shared'
 import { setPixel } from '../canvas'
 import { publishPixel } from '../ws'
+import { getSessionUser } from '../auth'
+import { tryConsume } from '../cooldown'
 
 /** POST /api/pixel { x, y, color }: place one pixel. */
 export async function pixelRoutes(app: FastifyInstance) {
@@ -13,17 +15,22 @@ export async function pixelRoutes(app: FastifyInstance) {
     }
     const { x, y, color } = parsed.data
     void x, void y, void color
+    
+    const user = await getSessionUser(req);
 
-    // TODO (suggested order; do steps 4–5 first without auth to see pixels move, then add 1–3):
-    //  1. const user = await getSessionUser(req)           (../auth.ts)
-    //     if (!user) return reply.code(401).send({ error: 'Not logged in' })
-    //  2. const cd = await tryConsume(user.id)            (../cooldown.ts)
-    //  3. if (!cd.ok) return reply.code(429).send({ ok: false, nextPlaceAt: cd.nextPlaceAt })
-    //  6. return { ok: true, nextPlaceAt: cd.nextPlaceAt } satisfies PlacePixelResponse 
+    if (!user) {
+      return reply.code(401).send({ error: 'Not logged in' })
+    }
 
-    await setPixel(x, y, color); 
-    await publishPixel(x, y, color); 
+    const cd = await tryConsume(user.id);
 
-    return {ok: true}
+    if (!cd.ok) {
+      return reply.code(429).send({ ok: false, nextPlaceAt: cd.nextPlaceAt });
+    }
+
+    await setPixel(x, y, color);
+    await publishPixel(x, y, color);
+
+    return { ok: true, nextPlaceAt: cd.nextPlaceAt } satisfies PlacePixelResponse;
   })
 }

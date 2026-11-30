@@ -1,5 +1,9 @@
 import type { FastifyInstance } from 'fastify'
-import { RequestLinkBody } from '@utplace/shared'
+import { MeResponse, RequestLinkBody } from '@utplace/shared'
+import { consumeMagicToken, createMagicToken, createSession, destroySession, getSessionUser, isAllowedEmail, SESSION_COOKIE, SESSION_TTL_SECONDS } from '../auth'
+import { env, isProd } from '../env'
+import { getNextPlaceAt } from '../cooldown'
+import { sendMagicLink } from '../email'
 
 /**
  * Magic-link flow:
@@ -13,42 +17,54 @@ export async function authRoutes(app: FastifyInstance) {
     const parsed = RequestLinkBody.safeParse(req.body)
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid email' })
 
-    // TODO:
-    //  1. if (!isAllowedEmail(parsed.data.email)) return reply.code(403).send({ error: 'Use your college email' })
-    //  2. const token = await createMagicToken(parsed.data.email)
-    //  3. const link = `${env.APP_URL}/auth/verify?token=${token}`
-    //     (APP_URL is the Vite dev server; its proxy forwards /auth/* here)
-    //  4. await sendMagicLink(parsed.data.email, link, req.log)
-    //  5. return { ok: true }  (don't reveal whether the email "exists")
     //  Later: rate-limit this route per IP/email so it can't be used to spam inboxes.
-    return reply.code(501).send({ error: 'POST /auth/request-link not implemented' })
+
+    if (!isAllowedEmail(parsed.data.email)) {
+      return reply.code(403).send({ error: 'Use your college email.' });
+    }
+
+    const token = await createMagicToken(parsed.data.email);
+    const link = `${env.APP_URL}/auth/verify?token=${token}`
+
+    await sendMagicLink(parsed.data.email, link, req.log); 
+
+    return { ok: true }
   })
 
   app.get('/auth/verify', async (req, reply) => {
     const { token } = req.query as { token?: string }
-    void token
+    const email = token && await consumeMagicToken(token);
 
-    // TODO:
-    //  1. const email = token && await consumeMagicToken(token); if (!email) → reply.code(400).send('Link expired or invalid')
-    //  2. const sessionId = await createSession({ id: email, email })
-    //  3. reply.setCookie(SESSION_COOKIE, sessionId, {
-    //       path: '/', httpOnly: true, sameSite: 'lax', secure: isProd, signed: true,
-    //       maxAge: SESSION_TTL_SECONDS,
-    //     })
-    //  4. return reply.redirect(env.APP_URL)
-    return reply.code(501).send({ error: 'GET /auth/verify not implemented' })
+    if (!email) {
+      return reply.code(400).send({ error: 'Link expired or invalid.' });
+    }
+
+    const sessionId = await createSession({ id: email, email });
+
+    reply.setCookie(SESSION_COOKIE, sessionId, {
+      path: '/', httpOnly: true, sameSite: 'lax', secure: isProd, signed: true,
+      maxAge: SESSION_TTL_SECONDS,
+    })
+
+    return reply.redirect(env.APP_URL);
   })
 
-  app.get('/api/me', async (_req, reply) => {
-    // TODO:
-    //  const user = await getSessionUser(req)
-    //  const nextPlaceAt = user ? await getNextPlaceAt(user.id) : 0
-    //  return { user, nextPlaceAt } satisfies MeResponse
-    return reply.code(501).send({ error: 'GET /api/me not implemented' })
+  app.get('/api/me', async (req, _reply) => {
+    const user = await getSessionUser(req);
+    const nextPlaceAt = user ? await getNextPlaceAt(user.id) : 0;
+
+    return { user, nextPlaceAt } satisfies MeResponse;
   })
 
-  app.post('/auth/logout', async (_req, reply) => {
-    // TODO: unsign the cookie → destroySession(id) → reply.clearCookie(SESSION_COOKIE, { path: '/' })
-    return reply.code(501).send({ error: 'POST /auth/logout not implemented' })
+  app.post('/auth/logout', async (req, reply) => {
+    const raw = req.cookies[SESSION_COOKIE];
+
+    if (raw) {
+      const { valid, value } = req.unsignCookie(raw);
+      if (valid && value) await destroySession(value);
+    }
+
+    reply.clearCookie(SESSION_COOKIE, { path: '/' });
+    return { ok: true };
   })
 }
