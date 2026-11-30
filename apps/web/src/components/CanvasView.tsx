@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { CANVAS_HEIGHT, CANVAS_WIDTH, PALETTE } from '@utplace/shared'
 
 /** Imperative handle exposed via `ref` for painting live updates. */
@@ -20,14 +20,22 @@ interface Props {
  *
  * The <canvas> element is exactly CANVAS_WIDTH x CANVAS_HEIGHT pixels (1 canvas px = 1 board pixel);
  * CSS scales it up with `image-rendering: pixelated` so it stays crisp.
+ * Wheel zooms toward the cursor and dragging pans, via a CSS transform on a wrapper div.
  */
 export function CanvasView({ ref: handleRef, data, onPixelClick }: Props) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const boardRef = useRef<HTMLDivElement>(null)
+  const [view, setView] = useState({ x: 0, y: 0, zoom: 1 })
+  const [dragging, setDragging] = useState(false)
+  // Active pointer drag; `moved` flips once it passes DRAG_THRESHOLD so the trailing click is ignored.
+  const drag = useRef<{ id: number; startX: number; startY: number; lastX: number; lastY: number; moved: boolean } | null>(null)
+  const suppressClick = useRef(false)
 
   useEffect(() => {
     const ctx = ref.current?.getContext('2d')
     if (!ctx || !data) return
-    
+
     const RGB = PALETTE.map(h => [
       parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16),
     ])
@@ -63,25 +71,96 @@ export function CanvasView({ ref: handleRef, data, onPixelClick }: Props) {
     [],
   )
 
-  // TODO: zoom (wheel) and pan (drag). Simplest approach: wrap the canvas in a div and apply
-  //  `transform: translate(px, py) scale(zoom)`, then account for it in the click math below.
+  useEffect(() => {
+    const wrap = wrapRef.current
+    if (!wrap) return
+    function onWheel(e: WheelEvent) {
+      e.preventDefault()
+      const rect = boardRef.current?.getBoundingClientRect()
+      if (!rect) return
+      setView(v => {
+        const zoom = clamp(v.zoom * Math.exp(-e.deltaY * ZOOM_SPEED), MIN_ZOOM, MAX_ZOOM)
+        const k = 1 - zoom / v.zoom
+        return { zoom, x: v.x + (e.clientX - rect.left) * k, y: v.y + (e.clientY - rect.top) * k }
+      })
+    }
+    wrap.addEventListener('wheel', onWheel, { passive: false })
+    return () => wrap.removeEventListener('wheel', onWheel)
+  }, [])
+
+  function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0 || drag.current) return
+    drag.current = { id: e.pointerId, startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false }
+    suppressClick.current = false
+  }
+
+  function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const d = drag.current
+    if (!d || d.id !== e.pointerId) return
+    if (!d.moved) {
+      if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < DRAG_THRESHOLD) return
+      d.moved = true
+      setDragging(true)
+      e.currentTarget.setPointerCapture(e.pointerId)
+    }
+    const dx = e.clientX - d.lastX
+    const dy = e.clientY - d.lastY
+    d.lastX = e.clientX
+    d.lastY = e.clientY
+    setView(v => ({ ...v, x: v.x + dx, y: v.y + dy }))
+  }
+
+  function handlePointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    const d = drag.current
+    if (!d || d.id !== e.pointerId) return
+    suppressClick.current = d.moved
+    drag.current = null
+    setDragging(false)
+  }
 
   function handleClick(e: React.MouseEvent<HTMLCanvasElement>) {
+    if (suppressClick.current) {
+      suppressClick.current = false
+      return
+    }
     const rect = e.currentTarget.getBoundingClientRect()
     const x = Math.floor(((e.clientX - rect.left) / rect.width) * CANVAS_WIDTH)
     const y = Math.floor(((e.clientY - rect.top) / rect.height) * CANVAS_HEIGHT)
+    if (x < 0 || y < 0 || x >= CANVAS_WIDTH || y >= CANVAS_HEIGHT) return
     onPixelClick(x, y)
   }
 
   return (
-    <div className="canvas-wrap">
-      <canvas
-        ref={ref}
-        width={CANVAS_WIDTH}
-        height={CANVAS_HEIGHT}
-        className="board"
-        onClick={handleClick}
-      />
+    <div
+      ref={wrapRef}
+      className={dragging ? 'canvas-wrap dragging' : 'canvas-wrap'}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+    >
+      <div
+        ref={boardRef}
+        className="board-transform"
+        style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}
+      >
+        <canvas
+          ref={ref}
+          width={CANVAS_WIDTH}
+          height={CANVAS_HEIGHT}
+          className="board"
+          onClick={handleClick}
+        />
+      </div>
     </div>
   )
+}
+
+const MIN_ZOOM = 0.5
+const MAX_ZOOM = 40
+const ZOOM_SPEED = 0.0015
+const DRAG_THRESHOLD = 4
+
+function clamp(n: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, n))
 }

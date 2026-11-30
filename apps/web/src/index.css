@@ -43,6 +43,18 @@ h1 {
   overflow: hidden;
   display: grid;
   place-items: center;
+  touch-action: none;
+  user-select: none;
+}
+
+.canvas-wrap.dragging,
+.canvas-wrap.dragging .board {
+  cursor: grabbing;
+}
+
+.board-transform {
+  transform-origin: 0 0;
+  will-change: transform;
 }
 
 .board {
@@ -52,6 +64,7 @@ h1 {
   image-rendering: pixelated;
   box-shadow: 0 0 0 1px #d4d4d8;
   cursor: crosshair;
+  display: block;
 }
 
 .palette {
