@@ -1,5 +1,5 @@
 import postgres from 'postgres'
-import { PIXEL_HISTORY_LIMIT, type PixelHistoryEntry, type Role } from '@utplace/shared'
+import { PIXEL_HISTORY_LIMIT, randomDisplayName, type PixelHistoryEntry, type Role } from '@utplace/shared'
 import { env } from './env.ts'
 
 /**
@@ -26,7 +26,10 @@ export interface Profile {
   role: Role
 }
 
-/** Create the user's profile on first sign-in (or refresh the email) and return it. */
+/**
+ * Create the user's profile on first sign-in (or refresh the email) and return it.
+ * A profile without a display name gets a random one, so nobody is shown by email.
+ */
 export async function upsertProfile(id: string, email: string): Promise<Profile> {
   const [profile] = await sql<Profile[]>`
     insert into public.profiles (id, email)
@@ -34,7 +37,30 @@ export async function upsertProfile(id: string, email: string): Promise<Profile>
     on conflict (id) do update set email = excluded.email
     returning id, email, display_name, banned, role
   `
+  if (!profile!.display_name) profile!.display_name = await assignRandomDisplayName(id)
   return profile!
+}
+
+/** Give the user a random display name nobody else has, and return it. */
+export async function assignRandomDisplayName(userId: string): Promise<string> {
+  // ~5 million names, so a clash is rare; a few tries is plenty.
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const name = randomDisplayName()
+    if (await setDisplayName(userId, name)) return name
+  }
+  throw new Error('Could not find a free random display name')
+}
+
+/**
+ * Give every profile that has no display name a random one. Run at startup, so users
+ * created before random names (whose sessions can outlive a deploy) never show by email.
+ */
+export async function backfillDisplayNames(): Promise<number> {
+  const rows = await sql<{ id: string }[]>`
+    select id from public.profiles where display_name is null or trim(display_name) = ''
+  `
+  for (const { id } of rows) await assignRandomDisplayName(id)
+  return rows.length
 }
 
 /** True if the user is banned. A user with no profile row is not banned. */
@@ -65,27 +91,24 @@ export async function getProfiles(
 }
 
 /**
- * Set (or clear, with null) a user's display name. Returns false, changing nothing, if
- * another user already goes by that name: as their display name or their email username,
- * compared case-insensitively, so nobody can pose as someone else.
+ * Set a user's display name. Returns false, changing nothing, if another user already
+ * goes by that name: as their display name or their email username, compared
+ * case-insensitively, so nobody can pose as someone else (or claim a classmate's ID).
  *
  * The check and the write are one statement, which narrows (but, without a unique index,
  * doesn't fully close) the window for two people claiming the same name at once.
  */
-export async function setDisplayName(userId: string, displayName: string | null): Promise<boolean> {
+export async function setDisplayName(userId: string, displayName: string): Promise<boolean> {
   const rows = await sql`
     update public.profiles set display_name = ${displayName}
     where id = ${userId}
-      and (
-        ${displayName}::text is null
-        or not exists (
-          select 1 from public.profiles other
-          where other.id <> ${userId}
-            and (
-              lower(other.display_name) = lower(${displayName})
-              or lower(split_part(other.email, '@', 1)) = lower(${displayName})
-            )
-        )
+      and not exists (
+        select 1 from public.profiles other
+        where other.id <> ${userId}
+          and (
+            lower(other.display_name) = lower(${displayName})
+            or lower(split_part(other.email, '@', 1)) = lower(${displayName})
+          )
       )
     returning id
   `

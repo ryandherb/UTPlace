@@ -16,7 +16,7 @@ async function load(): Promise<PublicOnlineResponse> {
   const names = [...presence.users.keys()]
     .map((id) => {
       const p = profiles.get(id)
-      return publicName(p?.display_name ?? null, p?.email ?? null)
+      return publicName(p?.display_name ?? null)
     })
     .sort((a, b) => a.localeCompare(b))
   return { online: onlineCount(presence), anonymous: presence.anonymous, names }

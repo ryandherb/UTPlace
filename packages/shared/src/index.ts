@@ -126,8 +126,8 @@ const DISPLAY_NAME_PATTERN = /^[\p{L}\p{N}_.\- ]+$/u
 export const RESERVED_DISPLAY_NAMES = ['admin', 'administrator', 'mod', 'moderator', 'utplace', 'system', 'unknown user']
 
 /**
- * PUT /api/me/display-name. Spaces are trimmed and collapsed; an empty string clears
- * the name, so the user shows up as their email username again.
+ * PUT /api/me/display-name. Spaces are trimmed and collapsed; an empty string asks the
+ * server for a new random name (see randomDisplayName).
  */
 export const DisplayNameBody = z.object({
   displayName: z
@@ -148,8 +148,7 @@ export const DisplayNameBody = z.object({
 export type DisplayNameBody = z.input<typeof DisplayNameBody>
 
 export const DisplayNameResponse = z.object({
-  /** Null when cleared. */
-  displayName: z.string().nullable(),
+  displayName: z.string(),
 })
 export type DisplayNameResponse = z.infer<typeof DisplayNameResponse>
 
@@ -159,7 +158,7 @@ export const MeResponse = z.object({
       id: z.string(),
       email: z.string(),
       role: Role,
-      /** Null if never set; others then see the email username (see publicName). */
+      /** Assigned at first sign-in; null only if the profile row is missing. */
       displayName: z.string().nullable(),
     })
     .nullable(),
@@ -252,8 +251,7 @@ export type OnlineResponse = z.infer<typeof OnlineResponse>
 
 /**
  * GET /api/online: the public "who's online" list, open to anyone (even logged out).
- * Carries no emails or ids: each name is the display name, or the email's username
- * (the part before the @) if none is set.
+ * Carries no emails or ids: each name is the user's display name (see publicName).
  */
 export const PublicOnlineResponse = z.object({
   online: z.number(),
@@ -264,9 +262,46 @@ export const PublicOnlineResponse = z.object({
 })
 export type PublicOnlineResponse = z.infer<typeof PublicOnlineResponse>
 
-/** Display name, else the email's username; what other users see. */
-export function publicName(displayName: string | null, email: string | null): string {
-  return displayName?.trim() || email?.split('@')[0] || 'unknown user'
+/**
+ * What other users see. Every profile gets a random name when it's created (see
+ * randomDisplayName), so the fallback only shows if a profile row is missing. Never
+ * derive a public name from the email: its username is often a student ID or real name.
+ */
+export function publicName(displayName: string | null): string {
+  return displayName?.trim() || 'unknown user'
+}
+
+// Words for random names. Each is at most 8 letters, so adjective + noun + 3 digits
+// fits DISPLAY_NAME_MAX_LENGTH (20). Every pairing must pass the server's substring
+// profanity filter: words like Raccoon, Noble and Seal (Lunar+Seal) were dropped for that.
+const NAME_ADJECTIVES = [
+  'Agile', 'Amber', 'Arctic', 'Atomic', 'Bold', 'Brave', 'Breezy', 'Bright', 'Bubbly', 'Calm',
+  'Cheery', 'Clever', 'Cosmic', 'Cozy', 'Crafty', 'Crimson', 'Curious', 'Daring', 'Dapper', 'Dizzy',
+  'Eager', 'Electric', 'Epic', 'Fancy', 'Fearless', 'Fluffy', 'Frosty', 'Fuzzy', 'Gentle', 'Giddy',
+  'Golden', 'Groovy', 'Happy', 'Hasty', 'Humble', 'Jolly', 'Jumpy', 'Keen', 'Lucky', 'Lunar',
+  'Mellow', 'Mighty', 'Misty', 'Nimble', 'Nifty', 'Peppy', 'Pixel', 'Plucky', 'Polite', 'Quick',
+  'Quiet', 'Quirky', 'Radiant', 'Rapid', 'Rowdy', 'Rustic', 'Shiny', 'Silent', 'Silly', 'Sleepy',
+  'Snappy', 'Sneaky', 'Solar', 'Sparkly', 'Speedy', 'Spicy', 'Steady', 'Stellar', 'Sunny', 'Swift',
+  'Tidy', 'Tiny', 'Turbo', 'Velvet', 'Vivid', 'Wacky', 'Witty', 'Zany', 'Zesty', 'Zippy',
+]
+const NAME_NOUNS = [
+  'Alpaca', 'Badger', 'Beaver', 'Bison', 'Bobcat', 'Capybara', 'Cheetah', 'Coyote', 'Crane', 'Cricket',
+  'Dingo', 'Dolphin', 'Dragon', 'Eagle', 'Falcon', 'Ferret', 'Finch', 'Fox', 'Gecko', 'Gopher',
+  'Griffin', 'Hamster', 'Hedgehog', 'Heron', 'Ibis', 'Iguana', 'Jaguar', 'Koala', 'Lemur', 'Llama',
+  'Lobster', 'Lynx', 'Manatee', 'Marmot', 'Meerkat', 'Moose', 'Narwhal', 'Newt', 'Ocelot', 'Octopus',
+  'Otter', 'Owl', 'Panda', 'Panther', 'Parrot', 'Pelican', 'Penguin', 'Phoenix', 'Pirate', 'Platypus',
+  'Possum', 'Puffin', 'Quokka', 'Rabbit', 'Raven', 'Robin', 'Salmon', 'Beetle', 'Sloth', 'Sparrow',
+  'Squid', 'Stork', 'Tapir', 'Tiger', 'Toucan', 'Turtle', 'Walrus', 'Wizard', 'Wombat', 'Yak',
+]
+
+function pick<T>(list: readonly T[]): T {
+  return list[Math.floor(Math.random() * list.length)]!
+}
+
+/** A friendly random name like "SneakyOtter482": about 5 million possibilities. */
+export function randomDisplayName(): string {
+  const digits = String(Math.floor(Math.random() * 900) + 100)
+  return pick(NAME_ADJECTIVES) + pick(NAME_NOUNS) + digits
 }
 
 // ---------------------------------------------------------------------------

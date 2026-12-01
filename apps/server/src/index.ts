@@ -3,7 +3,7 @@ import cookie from '@fastify/cookie'
 import websocket from '@fastify/websocket'
 import { env } from './env.ts'
 import { redis, subscriber } from './redis.ts'
-import { sql } from './db.ts'
+import { backfillDisplayNames, sql } from './db.ts'
 import { registerWebSocket } from './ws.ts'
 import { healthRoutes } from './routes/health.ts'
 import { canvasRoutes } from './routes/canvas.ts'
@@ -42,5 +42,13 @@ const shutdown = async () => {
 }
 process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)
+
+// Users from before random names have none; give them one so nobody shows by email.
+try {
+  const filled = await backfillDisplayNames()
+  if (filled > 0) app.log.info({ filled }, 'assigned random display names')
+} catch (err) {
+  app.log.error({ err }, 'display name backfill failed')
+}
 
 await app.listen({ port: env.PORT, host: '0.0.0.0' })

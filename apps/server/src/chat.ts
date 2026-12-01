@@ -64,7 +64,7 @@ async function publish(msg: ServerMessage) {
 
 async function nameOf(userId: string): Promise<string> {
   const p = (await getProfiles([userId])).get(userId)
-  return publicName(p?.display_name ?? null, p?.email ?? null)
+  return publicName(p?.display_name ?? null)
 }
 
 /** Everyone in the channel right now, across all instances. */
@@ -74,7 +74,7 @@ async function memberList(): Promise<{ members: string[]; lurkers: number }> {
   const names = [...presence.users.keys()]
     .map((id) => {
       const p = profiles.get(id)
-      return publicName(p?.display_name ?? null, p?.email ?? null)
+      return publicName(p?.display_name ?? null)
     })
     .sort((a, b) => a.localeCompare(b))
   return { members: names, lurkers: presence.anonymous }

@@ -5,7 +5,7 @@ import { isProd } from '../env'
 import { getNextPlaceAt } from '../cooldown'
 import { supabase } from '../supabase'
 import { Profanity } from '@2toad/profanity'
-import { getProfiles, isBanned, setDisplayName, upsertProfile } from '../db'
+import { assignRandomDisplayName, getProfiles, isBanned, setDisplayName, upsertProfile } from '../db'
 
 const profanity = new Profanity({ wholeWord: false })
 
@@ -83,12 +83,17 @@ export async function authRoutes(app: FastifyInstance) {
       return reply.code(403).send({ error: 'Your account is banned from UTPlace.' });
     }
 
-    const displayName = parsed.data.displayName || null;
-    if (displayName && profanity.exists(displayName)) {
-      return reply.code(400).send({ error: 'Please pick a name without inappropriate language.' });
-    }
-    if (!(await setDisplayName(user.id, displayName))) {
-      return reply.code(409).send({ error: 'Someone already goes by that name.' });
+    // Empty means "give me a new random name".
+    let displayName = parsed.data.displayName;
+    if (!displayName) {
+      displayName = await assignRandomDisplayName(user.id);
+    } else {
+      if (profanity.exists(displayName)) {
+        return reply.code(400).send({ error: 'Please pick a name without inappropriate language.' });
+      }
+      if (!(await setDisplayName(user.id, displayName))) {
+        return reply.code(409).send({ error: 'Someone already goes by that name.' });
+      }
     }
 
     req.log.info({ userId: user.id, displayName }, 'display name changed');
