@@ -13,6 +13,10 @@ export const subscriber = new Redis(env.REDIS_URL)
 /** Redis key names, kept in one place so they're easy to find. */
 export const keys = {
   canvas: 'canvas',
+  /** Hash { width, height }: the current canvas size. Missing = the shared defaults. */
+  canvasSize: 'canvas:size',
+  /** Lock held (with a TTL) while a resize remaps the canvas; writes wait for it to clear. */
+  canvasResizing: 'canvas:resizing',
   cooldown: (userId: string) => `cooldown:${userId}`,
   session: (sessionId: string) => `session:${sessionId}`,
   /** Pub/sub channel that carries pixel updates between server instances. */

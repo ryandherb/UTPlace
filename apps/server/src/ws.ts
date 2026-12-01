@@ -33,6 +33,12 @@ export async function publishRegion(x1: number, y1: number, x2: number, y2: numb
   await redis.publish(keys.pixelChannel, JSON.stringify(msg))
 }
 
+/** Tell every client the canvas changed size, so they re-fetch it. */
+export async function publishResize(width: number, height: number): Promise<void> {
+  const msg: ServerMessage = { type: 'resize', width, height }
+  await redis.publish(keys.pixelChannel, JSON.stringify(msg))
+}
+
 /**
  * Show a banner to every live user. It is also kept in Redis until it expires,
  * so people who connect (or reconnect) later get it right after 'hello'.

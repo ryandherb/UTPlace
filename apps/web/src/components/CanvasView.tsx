@@ -1,5 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
-import { CANVAS_HEIGHT, CANVAS_WIDTH, PALETTE } from '@utplace/shared'
+import { PALETTE } from '@utplace/shared'
+import type { CanvasData } from '../lib/api.ts'
 
 /** Imperative handle exposed via `ref` for painting live updates. */
 export interface CanvasHandle {
@@ -19,8 +20,8 @@ export interface HoverPixel {
 
 interface Props {
   ref?: Ref<CanvasHandle>
-  /** Raw canvas bytes from GET /api/canvas, or null while loading. */
-  data: Uint8Array | null
+  /** The board from GET /api/canvas, or null while loading. */
+  canvas: CanvasData | null
   /** Called with the board coordinates the user clicked. */
   onPixelClick: (x: number, y: number) => void
   /** Called as the cursor moves over the board; null when it leaves, drags, or is off the board. */
@@ -30,11 +31,14 @@ interface Props {
 /**
  * Draws the board.
  *
- * The <canvas> element is exactly CANVAS_WIDTH x CANVAS_HEIGHT pixels (1 canvas px = 1 board pixel);
+ * The <canvas> element is exactly width x height pixels (1 canvas px = 1 board pixel);
  * CSS scales it up with `image-rendering: pixelated` so it stays crisp.
  * Wheel zooms toward the cursor and dragging pans, via a CSS transform on a wrapper div.
  */
-export function CanvasView({ ref: handleRef, data, onPixelClick, onHoverPixel }: Props) {
+export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel }: Props) {
+  // Before the first load, a 1x1 placeholder; nothing is drawn or clickable until data arrives.
+  const width = canvas?.width ?? 1
+  const height = canvas?.height ?? 1
   const ref = useRef<HTMLCanvasElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const boardRef = useRef<HTMLDivElement>(null)
@@ -46,16 +50,17 @@ export function CanvasView({ ref: handleRef, data, onPixelClick, onHoverPixel }:
 
   useEffect(() => {
     const ctx = ref.current?.getContext('2d')
-    if (!ctx || !data) return
+    if (!ctx || !canvas) return
+    const { data, width: cw, height: ch } = canvas
 
     const RGB = PALETTE.map(h => [
       parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16),
     ])
 
-    const img = ctx.createImageData(CANVAS_WIDTH, CANVAS_HEIGHT);
+    const img = ctx.createImageData(cw, ch);
 
-    for (let i = 0; i < CANVAS_WIDTH * CANVAS_HEIGHT; i++) {
-      const byte = data[i >> 1];
+    for (let i = 0; i < cw * ch; i++) {
+      const byte = data[i >> 1] ?? 0;
       const color = i % 2 === 0 ? byte >> 4 : byte & 0x0f;
       const [r, g, b] = RGB[color];
       const o = i * 4;
@@ -66,7 +71,7 @@ export function CanvasView({ ref: handleRef, data, onPixelClick, onHoverPixel }:
       img.data[o + 3] = 255;
     }
     ctx.putImageData(img, 0, 0);
-  }, [data])
+  }, [canvas])
 
   useImperativeHandle(
     handleRef,
@@ -75,7 +80,7 @@ export function CanvasView({ ref: handleRef, data, onPixelClick, onHoverPixel }:
         const ctx = ref.current?.getContext('2d')
         const fill = PALETTE[color]
         if (!ctx || fill === undefined) return
-        if (x < 0 || y < 0 || x >= CANVAS_WIDTH || y >= CANVAS_HEIGHT) return
+        if (x < 0 || y < 0 || x >= width || y >= height) return
         ctx.fillStyle = fill
         ctx.fillRect(x, y, 1, 1)
       },
@@ -85,14 +90,14 @@ export function CanvasView({ ref: handleRef, data, onPixelClick, onHoverPixel }:
         if (!ctx || fill === undefined) return
         const left = Math.max(0, Math.min(x1, x2))
         const top = Math.max(0, Math.min(y1, y2))
-        const right = Math.min(CANVAS_WIDTH - 1, Math.max(x1, x2))
-        const bottom = Math.min(CANVAS_HEIGHT - 1, Math.max(y1, y2))
+        const right = Math.min(width - 1, Math.max(x1, x2))
+        const bottom = Math.min(height - 1, Math.max(y1, y2))
         if (left > right || top > bottom) return
         ctx.fillStyle = fill
         ctx.fillRect(left, top, right - left + 1, bottom - top + 1)
       },
     }),
-    [],
+    [width, height],
   )
 
   useEffect(() => {
@@ -121,10 +126,10 @@ export function CanvasView({ ref: handleRef, data, onPixelClick, onHoverPixel }:
   /** Viewport point -> board pixel, or null if it's off the board. */
   function toBoardCoords(clientX: number, clientY: number): { x: number; y: number } | null {
     const rect = ref.current?.getBoundingClientRect()
-    if (!rect) return null
-    const x = Math.floor(((clientX - rect.left) / rect.width) * CANVAS_WIDTH)
-    const y = Math.floor(((clientY - rect.top) / rect.height) * CANVAS_HEIGHT)
-    if (x < 0 || y < 0 || x >= CANVAS_WIDTH || y >= CANVAS_HEIGHT) return null
+    if (!rect || !canvas) return null
+    const x = Math.floor(((clientX - rect.left) / rect.width) * width)
+    const y = Math.floor(((clientY - rect.top) / rect.height) * height)
+    if (x < 0 || y < 0 || x >= width || y >= height) return null
     return { x, y }
   }
 
@@ -191,8 +196,8 @@ export function CanvasView({ ref: handleRef, data, onPixelClick, onHoverPixel }:
       >
         <canvas
           ref={ref}
-          width={CANVAS_WIDTH}
-          height={CANVAS_HEIGHT}
+          width={width}
+          height={height}
           className="board"
           onClick={handleClick}
         />

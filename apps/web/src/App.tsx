@@ -6,7 +6,7 @@ import { Palette } from './components/Palette.tsx'
 import { CooldownTimer } from './components/CooldownTimer.tsx'
 import { LoginForm, NewPasswordForm } from './components/LoginForm.tsx'
 import { connectSocket } from './lib/socket.ts'
-import { exchange, getCanvas, getMe, logout, placePixel } from './lib/api.ts'
+import { type CanvasData, exchange, getCanvas, getMe, logout, placePixel } from './lib/api.ts'
 import { clearAuthHash, supabase, urlAuthError, urlAuthType } from './lib/supabase.ts'
 import AdminPanel from './components/AdminPanel.tsx'
 import { AnnouncementBanner } from './components/AnnouncementBanner.tsx'
@@ -15,7 +15,7 @@ import { type Announcement, isDismissed } from './lib/announcement.ts'
 type ApiError = Error & { status?: number; body?: { nextPlaceAt?: number } }
 
 function App() {
-  const [canvas, setCanvas] = useState<Uint8Array | null>(null)
+  const [canvas, setCanvas] = useState<CanvasData | null>(null)
   const [color, setColor] = useState(3)
   const [nextPlaceAt, setNextPlaceAt] = useState(0)
   const [showLoginForm, setShowLoginForm] = useState<boolean>(false)
@@ -97,6 +97,12 @@ function App() {
           setAnnouncement(isDismissed(next) ? null : next)
         } else if (msg.type === 'announcement-clear') {
           setAnnouncement(null)
+        } else if (msg.type === 'resize') {
+          clearPixelInfo()
+          setHover(null)
+          getCanvas()
+            .then(setCanvas)
+            .catch((err) => console.error('GET /api/canvas failed after resize', err))
         }
       },
       // Pixels placed while we were offline were never delivered; reload the full canvas.
@@ -130,7 +136,7 @@ function App() {
       <header>
         <h1>UTPlace</h1>
         {isAdmin &&
-          <AdminPanel />
+          <AdminPanel size={canvas} />
         }
         {settingPassword ? (
           <NewPasswordForm onLoggedIn={handleLoggedIn} />
@@ -150,7 +156,7 @@ function App() {
       {announcement && (
         <AnnouncementBanner announcement={announcement} onDismiss={() => setAnnouncement(null)} />
       )}
-      <CanvasView ref={canvasRef} data={canvas} onPixelClick={handlePixelClick} onHoverPixel={setHover} />
+      <CanvasView ref={canvasRef} canvas={canvas} onPixelClick={handlePixelClick} onHoverPixel={setHover} />
       <PixelTooltip hover={hover} isAdmin={isAdmin} />
       <footer>
         <Palette selected={color} onSelect={setColor} />

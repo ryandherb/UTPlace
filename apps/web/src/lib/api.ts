@@ -1,3 +1,9 @@
+import {
+  CANVAS_HEIGHT_HEADER,
+  CANVAS_WIDTH_HEADER,
+  type CanvasSize,
+  type ResizeBody,
+} from '@utplace/shared'
 import type {
   AnnounceBody,
   ExchangeBody,
@@ -19,11 +25,27 @@ async function json<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>
 }
 
-/** Raw canvas bytes: 4 bits per pixel, two pixels per byte, high nibble first. */
-export async function getCanvas(): Promise<Uint8Array> {
+/** The board: raw bytes (4 bits per pixel, two pixels per byte, high nibble first) and its size. */
+export type CanvasData = CanvasSize & { data: Uint8Array }
+
+export async function getCanvas(): Promise<CanvasData> {
   const res = await fetch('/api/canvas')
   if (!res.ok) throw new Error(`GET /api/canvas → ${res.status}`)
-  return new Uint8Array(await res.arrayBuffer())
+  const width = Number(res.headers.get(CANVAS_WIDTH_HEADER))
+  const height = Number(res.headers.get(CANVAS_HEIGHT_HEADER))
+  if (!(width > 0 && height > 0)) throw new Error('GET /api/canvas: missing canvas size headers')
+  return { width, height, data: new Uint8Array(await res.arrayBuffer()) }
+}
+
+/** Admin only: resize the canvas (art stays anchored top-left). */
+export async function resizeCanvas(body: ResizeBody): Promise<{ ok: boolean } & CanvasSize> {
+  return json(
+    await fetch('/api/admin/resize', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  )
 }
 
 export async function placePixel(body: PlacePixelBody): Promise<PlacePixelResponse> {

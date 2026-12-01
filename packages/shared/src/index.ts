@@ -8,9 +8,21 @@ import { z } from 'zod'
 // Canvas constants
 // ---------------------------------------------------------------------------
 
-/** Start small; 1000x1000 works fine too (500 KB in Redis at 4 bits/pixel). */
-export const CANVAS_WIDTH = 500
-export const CANVAS_HEIGHT = 500
+/**
+ * The canvas size is set at runtime (admin resize) and stored in Redis.
+ * These are only the size used before an admin has ever resized it.
+ */
+export const DEFAULT_CANVAS_WIDTH = 500
+export const DEFAULT_CANVAS_HEIGHT = 500
+
+/** Largest allowed width or height. 2000x2000 is 2 MB in Redis and over the wire. */
+export const MAX_CANVAS_DIMENSION = 2000
+
+export type CanvasSize = { width: number; height: number }
+
+/** Response headers on GET /api/canvas that carry the current size. */
+export const CANVAS_WIDTH_HEADER = 'x-canvas-width'
+export const CANVAS_HEIGHT_HEADER = 'x-canvas-height'
 
 /** Bits per pixel in the Redis bitfield. 4 bits -> 16 colors. */
 export const BITS_PER_PIXEL = 4
@@ -38,17 +50,33 @@ export const PALETTE = [
 export const DEFAULT_COOLDOWN_SECONDS = 300
 
 /** Pixel (x, y) -> index into the flat bitfield (row-major). */
-export function pixelIndex(x: number, y: number): number {
-  return y * CANVAS_WIDTH + x
+export function pixelIndex(x: number, y: number, width: number): number {
+  return y * width + x
 }
+
+/** Bytes a canvas of this size occupies: two pixels per byte, rounded up. */
+export function canvasBytes({ width, height }: CanvasSize): number {
+  return Math.ceil((width * height * BITS_PER_PIXEL) / 8)
+}
+
+/** True if (x, y) is on a canvas of this size. */
+export function inBounds(x: number, y: number, { width, height }: CanvasSize): boolean {
+  return x >= 0 && y >= 0 && x < width && y < height
+}
+
+/**
+ * A board coordinate. The upper bound here is only a sanity limit: the size changes at
+ * runtime, so the server checks against the current size when it writes.
+ */
+const Coord = z.number().int().min(0).max(MAX_CANVAS_DIMENSION - 1)
 
 // ---------------------------------------------------------------------------
 // HTTP request / response shapes
 // ---------------------------------------------------------------------------
 
 export const PlacePixelBody = z.object({
-  x: z.number().int().min(0).max(CANVAS_WIDTH - 1),
-  y: z.number().int().min(0).max(CANVAS_HEIGHT - 1),
+  x: Coord,
+  y: Coord,
   color: z.number().int().min(0).max(PALETTE.length - 1),
 })
 export type PlacePixelBody = z.infer<typeof PlacePixelBody>
@@ -77,10 +105,10 @@ export function hasRole(role: Role, min: Role): boolean {
 }
 
 export const RegionBody = z.object({
-  x1: z.number().int().min(0).max(CANVAS_WIDTH - 1),
-  y1: z.number().int().min(0).max(CANVAS_HEIGHT - 1),
-  x2: z.number().int().min(0).max(CANVAS_WIDTH - 1),
-  y2: z.number().int().min(0).max(CANVAS_HEIGHT - 1),
+  x1: Coord,
+  y1: Coord,
+  x2: Coord,
+  y2: Coord,
   color: z.number().int().min(0).max(PALETTE.length - 1),
 })
 export type RegionBody = z.infer<typeof RegionBody>
@@ -105,8 +133,8 @@ export type MeResponse = z.infer<typeof MeResponse>
 
 /** GET /api/admin/pixel?x=&y=: who placed this pixel (query strings arrive as strings). */
 export const PixelInfoQuery = z.object({
-  x: z.coerce.number().int().min(0).max(CANVAS_WIDTH - 1),
-  y: z.coerce.number().int().min(0).max(CANVAS_HEIGHT - 1),
+  x: z.coerce.number().pipe(Coord),
+  y: z.coerce.number().pipe(Coord),
 })
 export type PixelInfoQuery = z.infer<typeof PixelInfoQuery>
 
@@ -145,6 +173,16 @@ export const AnnounceBody = z.object({
 })
 export type AnnounceBody = z.infer<typeof AnnounceBody>
 
+/**
+ * POST /api/admin/resize: change the canvas size. Existing art stays anchored at the
+ * top-left; growing adds white space right/bottom, shrinking crops.
+ */
+export const ResizeBody = z.object({
+  width: z.number().int().min(1).max(MAX_CANVAS_DIMENSION),
+  height: z.number().int().min(1).max(MAX_CANVAS_DIMENSION),
+})
+export type ResizeBody = z.infer<typeof ResizeBody>
+
 // ---------------------------------------------------------------------------
 // WebSocket messages (server -> client)
 // ---------------------------------------------------------------------------
@@ -176,6 +214,12 @@ export const ServerMessage = z.discriminatedUnion('type', [
   z.object({
     /** The admin took the current announcement down. */
     type: z.literal('announcement-clear'),
+  }),
+  z.object({
+    /** The canvas was resized; clients re-fetch GET /api/canvas. */
+    type: z.literal('resize'),
+    width: z.number(),
+    height: z.number(),
   }),
 ])
 export type ServerMessage = z.infer<typeof ServerMessage>

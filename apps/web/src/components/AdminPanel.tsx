@@ -1,12 +1,17 @@
 import { useState } from 'react'
-import { ANNOUNCEMENT_MAX_LENGTH, ANNOUNCEMENT_TTL_SECONDS, CANVAS_HEIGHT, CANVAS_WIDTH } from '@utplace/shared'
-import { announce, clearAnnouncement, fillRegion } from '../lib/api.ts'
+import {
+  ANNOUNCEMENT_MAX_LENGTH,
+  ANNOUNCEMENT_TTL_SECONDS,
+  MAX_CANVAS_DIMENSION,
+  type CanvasSize,
+} from '@utplace/shared'
+import { announce, clearAnnouncement, fillRegion, resizeCanvas } from '../lib/api.ts'
 import { Palette } from './Palette.tsx'
 
 /**
  * Admin-only tools: fill a rectangle of the canvas with one color
- * (POST /api/admin/region) and broadcast a banner to every user
- * (POST/DELETE /api/admin/announce). The server re-checks the role, so hiding
+ * (POST /api/admin/region), resize the canvas (POST /api/admin/resize) and
+ * broadcast a banner to every user (POST/DELETE /api/admin/announce). The server re-checks the role, so hiding
  * this component is only cosmetic.
  */
 
@@ -17,8 +22,6 @@ type Status =
   | { kind: 'error'; message: string }
 
 type Corners = { x1: number; y1: number; x2: number; y2: number }
-
-const FULL_CANVAS: Corners = { x1: 0, y1: 0, x2: CANVAS_WIDTH - 1, y2: CANVAS_HEIGHT - 1 }
 
 function errorMessage(err: unknown, fallback: string): string {
   const e = err as Error & { status?: number }
@@ -32,19 +35,27 @@ function clamp(n: number, max: number): number {
   return Math.min(Math.max(Math.trunc(n), 0), max)
 }
 
-export default function AdminPanel() {
+/** Current canvas size; null until the canvas has loaded. */
+export default function AdminPanel({ size }: { size: CanvasSize | null }) {
   const [open, setOpen] = useState(false)
-  const [corners, setCorners] = useState<Corners>({ x1: 0, y1: 0, x2: 9, y2: 9 })
+  const [rawCorners, setCorners] = useState<Corners>({ x1: 0, y1: 0, x2: 9, y2: 9 })
   const [color, setColor] = useState(0)
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
 
+  const maxX = (size?.width ?? 1) - 1
+  const maxY = (size?.height ?? 1) - 1
+  // Clamped at render time, so the selection stays on the board if the canvas shrinks.
+  const corners: Corners = {
+    x1: Math.min(rawCorners.x1, maxX), y1: Math.min(rawCorners.y1, maxY),
+    x2: Math.min(rawCorners.x2, maxX), y2: Math.min(rawCorners.y2, maxY),
+  }
   const width = Math.abs(corners.x2 - corners.x1) + 1
   const height = Math.abs(corners.y2 - corners.y1) + 1
   const sending = status.kind === 'sending'
 
   function update(key: keyof Corners, value: string) {
-    const max = key.startsWith('x') ? CANVAS_WIDTH - 1 : CANVAS_HEIGHT - 1
-    setCorners((c) => ({ ...c, [key]: clamp(Number(value), max) }))
+    const max = key.startsWith('x') ? maxX : maxY
+    setCorners({ ...corners, [key]: clamp(Number(value), max) })
     if (status.kind !== 'sending') setStatus({ kind: 'idle' })
   }
 
@@ -85,7 +96,7 @@ export default function AdminPanel() {
                   <input
                     type="number"
                     min={0}
-                    max={key.startsWith('x') ? CANVAS_WIDTH - 1 : CANVAS_HEIGHT - 1}
+                    max={key.startsWith('x') ? maxX : maxY}
                     value={corners[key]}
                     onChange={(e) => update(key, e.target.value)}
                     disabled={sending}
@@ -98,7 +109,7 @@ export default function AdminPanel() {
             <button
               type="button"
               className="link-button"
-              onClick={() => setCorners(FULL_CANVAS)}
+              onClick={() => setCorners({ x1: 0, y1: 0, x2: maxX, y2: maxY })}
               disabled={sending}
             >
               Select whole canvas
@@ -122,10 +133,77 @@ export default function AdminPanel() {
               <p className="login-message login-message--error" role="alert">{status.message}</p>
             )}
           </form>
+          {size && <ResizeForm key={`${size.width}x${size.height}`} size={size} />}
           <AnnounceForm />
         </div>
       )}
     </div>
+  )
+}
+
+/** Keyed on the current size, so the inputs reset when anyone resizes the canvas. */
+function ResizeForm({ size }: { size: CanvasSize }) {
+  const [width, setWidth] = useState(size.width)
+  const [height, setHeight] = useState(size.height)
+  const [status, setStatus] = useState<Status>({ kind: 'idle' })
+  const sending = status.kind === 'sending'
+  const unchanged = width === size.width && height === size.height
+  const crops = width < size.width || height < size.height
+
+  function update(set: (n: number) => void, value: string) {
+    set(Math.max(1, clamp(Number(value), MAX_CANVAS_DIMENSION)))
+    if (!sending) setStatus({ kind: 'idle' })
+  }
+
+  async function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (crops && !window.confirm(
+      `Shrinking to ${width}×${height} permanently deletes everything outside it. Continue?`,
+    )) return
+
+    setStatus({ kind: 'sending' })
+    try {
+      await resizeCanvas({ width, height })
+      // On success this form remounts with the new size (via the WS 'resize' message).
+      setStatus({ kind: 'done', message: `Resized to ${width}×${height}.` })
+    } catch (err) {
+      setStatus({ kind: 'error', message: errorMessage(err, 'Resize failed.') })
+    }
+  }
+
+  return (
+    <form className="admin-section" onSubmit={handleSubmit}>
+      <h2>Resize canvas</h2>
+
+      <div className="admin-corners">
+        <label>
+          width
+          <input type="number" min={1} max={MAX_CANVAS_DIMENSION} value={width}
+            onChange={(e) => update(setWidth, e.target.value)} disabled={sending} required />
+        </label>
+        <label>
+          height
+          <input type="number" min={1} max={MAX_CANVAS_DIMENSION} value={height}
+            onChange={(e) => update(setHeight, e.target.value)} disabled={sending} required />
+        </label>
+      </div>
+
+      <div className="admin-actions">
+        <span className="admin-size">
+          Now {size.width}×{size.height}.
+        </span>
+        <button type="submit" disabled={sending || unchanged}>
+          {sending ? 'Resizing…' : 'Resize'}
+        </button>
+      </div>
+
+      {status.kind === 'done' && (
+        <p className="login-message login-message--success" role="status">{status.message}</p>
+      )}
+      {status.kind === 'error' && (
+        <p className="login-message login-message--error" role="alert">{status.message}</p>
+      )}
+    </form>
   )
 }
 

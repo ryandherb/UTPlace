@@ -33,7 +33,11 @@ export async function pixelRoutes(app: FastifyInstance) {
       return reply.code(429).send({ ok: false, nextPlaceAt: cd.nextPlaceAt });
     }
 
-    await setPixel(x, y, color);
+    // Checked against the live size inside Redis. The cooldown is already spent, which is
+    // fine: this only happens if the canvas shrank under the user's cursor.
+    if (!(await setPixel(x, y, color))) {
+      return reply.code(400).send({ error: 'That pixel is off the canvas.' })
+    }
     await publishPixel(x, y, color);
 
     // History is best-effort: the pixel is already live, so don't fail or slow the request.

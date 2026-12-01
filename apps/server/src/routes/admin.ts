@@ -1,9 +1,9 @@
-import { AnnounceBody, PixelInfoQuery, RegionBody, type PixelInfoResponse } from "@utplace/shared";
+import { AnnounceBody, PixelInfoQuery, RegionBody, ResizeBody, type PixelInfoResponse } from "@utplace/shared";
 import type { FastifyInstance } from "fastify";
 import { requireRole } from "../auth";
-import { setRegion } from "../canvas";
+import { resize, setRegion } from "../canvas";
 import { getPixelHistory, recordRegion } from "../db";
-import { clearAnnouncement, publishAnnouncement, publishRegion } from "../ws";
+import { clearAnnouncement, publishAnnouncement, publishRegion, publishResize } from "../ws";
 
 export async function adminRoutes(app: FastifyInstance) {
     app.addHook('preHandler', requireRole('admin'));
@@ -16,7 +16,9 @@ export async function adminRoutes(app: FastifyInstance) {
 
         const { x1, y1, x2, y2, color } = parsed.data;
 
-        await setRegion(x1, y1, x2, y2, color);
+        if (!(await setRegion(x1, y1, x2, y2, color))) {
+            return reply.code(400).send({ error: 'Region goes off the canvas.' })
+        }
         await publishRegion(x1, y1, x2, y2, color);
 
         // History is best-effort, like recordPixel: the fill is already live.
@@ -53,5 +55,24 @@ export async function adminRoutes(app: FastifyInstance) {
     app.delete('/api/admin/announce', async () => {
         await clearAnnouncement();
         return { ok: true }
+    })
+
+    app.post('/api/admin/resize', async (req, reply) => {
+        const parsed = ResizeBody.safeParse(req.body);
+        if (!parsed.success) {
+            return reply.code(400).send({ error: 'Invalid body', issues: parsed.error.issues })
+        }
+
+        const { width, height } = parsed.data;
+        try {
+            await resize(width, height);
+        } catch (err) {
+            req.log.error({ err, width, height }, 'canvas resize failed')
+            return reply.code(503).send({ error: (err as Error).message })
+        }
+        await publishResize(width, height);
+        req.log.info({ adminId: req.user!.id, width, height }, 'canvas resized')
+
+        return { ok: true, width, height }
     })
 }
