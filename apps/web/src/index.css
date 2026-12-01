@@ -466,3 +466,172 @@ h1 {
 .pixel-tooltip-error {
   color: #b91c1c;
 }
+
+/* Chat: a drawer over the bottom-right of the canvas, so the grid layout is unchanged. */
+
+.chat-toggle {
+  font: inherit;
+  font-size: 0.875rem;
+  padding: 0.15rem 0.6rem;
+  color: #52525b;
+  background: none;
+  border: 1px solid #e4e4e7;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.chat-toggle:hover,
+.chat-toggle[aria-pressed='true'] {
+  background: #f4f4f5;
+}
+
+.chat {
+  position: fixed;
+  right: 1rem;
+  bottom: 5rem;
+  z-index: 20;
+  width: min(36rem, calc(100vw - 2rem));
+  height: min(24rem, calc(100vh - 10rem));
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+}
+
+.chat-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid #e4e4e7;
+}
+
+.chat-header h2 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.chat-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.chat-log {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  list-style: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.chat-line {
+  overflow-wrap: anywhere;
+}
+
+.chat-line--notice {
+  color: #71717a;
+}
+
+.chat-time {
+  color: #a1a1aa;
+}
+
+.chat-name {
+  font-weight: 600;
+  color: #0369a1;
+}
+
+.chat-mod {
+  display: none;
+  margin-left: 0.5rem;
+  gap: 0.25rem;
+}
+
+.chat-line:hover .chat-mod,
+.chat-line:focus-within .chat-mod {
+  display: inline-flex;
+}
+
+.chat-mod button {
+  font: inherit;
+  font-size: 0.7rem;
+  padding: 0 0.3rem;
+  color: #b91c1c;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.chat-members {
+  width: 9rem;
+  overflow-y: auto;
+  padding: 0.5rem 0.75rem;
+  border-left: 1px solid #e4e4e7;
+  font-size: 0.8rem;
+}
+
+.chat-members h3 {
+  margin: 0 0 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #71717a;
+  text-transform: uppercase;
+}
+
+.chat-members ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-members li {
+  padding: 0.1rem 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-lurkers {
+  margin: 0.25rem 0 0;
+  color: #71717a;
+}
+
+.chat-error {
+  margin: 0;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.8rem;
+  color: #b91c1c;
+  background: #fef2f2;
+  border-top: 1px solid #fecaca;
+}
+
+.chat-input {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid #e4e4e7;
+}
+
+.chat-input input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 0.875rem;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid #d4d4d8;
+  border-radius: 4px;
+}
+
+@media (max-width: 480px) {
+  .chat-members {
+    display: none;
+  }
+}

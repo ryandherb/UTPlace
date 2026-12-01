@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useReducer, useRef, useState } from 'react'
+import { hasRole, type Role } from '@utplace/shared'
 import { type CanvasHandle, CanvasView, type HoverPixel } from './components/CanvasView.tsx'
 import { PixelTooltip } from './components/PixelTooltip.tsx'
 import { clearPixelInfo, invalidatePixel, invalidateRegion } from './lib/pixelInfo.ts'
 import { Palette } from './components/Palette.tsx'
 import { CooldownTimer } from './components/CooldownTimer.tsx'
 import { LoginForm, NewPasswordForm } from './components/LoginForm.tsx'
-import { connectSocket } from './lib/socket.ts'
+import { connectSocket, type SocketHandle } from './lib/socket.ts'
 import { type CanvasData, exchange, getCanvas, getMe, logout, placePixel } from './lib/api.ts'
 import { clearAuthHash, supabase, urlAuthError, urlAuthType } from './lib/supabase.ts'
 import AdminPanel from './components/AdminPanel.tsx'
@@ -13,6 +14,8 @@ import { AnnouncementBanner } from './components/AnnouncementBanner.tsx'
 import { OnlineButton } from './components/OnlineButton.tsx'
 import { DisplayNameEditor } from './components/DisplayNameEditor.tsx'
 import { type Announcement, isDismissed } from './lib/announcement.ts'
+import { ChatPanel } from './components/ChatPanel.tsx'
+import { chatReducer, initialChatState, isChatMessage } from './lib/chat.ts'
 
 type ApiError = Error & { status?: number; body?: { nextPlaceAt?: number } }
 
@@ -23,7 +26,9 @@ function App() {
   const [showLoginForm, setShowLoginForm] = useState<boolean>(false)
   const [userEmail, setUserEmail] = useState<string | null>(null)
   const [displayName, setDisplayName] = useState<string | null>(null)
-  const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [role, setRole] = useState<Role | null>(null)
+  const isAdmin = role === 'admin'
+  const isMod = role !== null && hasRole(role, 'mod')
   const [settingPassword, setSettingPassword] = useState(false)
   const [authNotice, setAuthNotice] = useState<string | null>(urlAuthError)
   const [announcement, setAnnouncement] = useState<Announcement | null>(null);
@@ -31,6 +36,13 @@ function App() {
   const [online, setOnline] = useState<number | null>(null)
   // The socket waits for the first /api/me so it connects once, as the right user.
   const [authReady, setAuthReady] = useState(false)
+  const [chatOpen, setChatOpen] = useState(false)
+  const [chat, dispatchChat] = useReducer(chatReducer, initialChatState)
+  const socketRef = useRef<SocketHandle | null>(null)
+  /** Read from socket callbacks, which outlive renders. */
+  const chatOpenRef = useRef(false)
+  /** A chat-join reached some socket since the panel opened, so a rejoin means we missed things. */
+  const chatJoinSent = useRef(false)
 
   const canvasRef = useRef<CanvasHandle>(null)
 
@@ -39,7 +51,7 @@ function App() {
       const me = await getMe()
       setUserEmail(me.user?.email ?? null)
       setDisplayName(me.user?.displayName ?? null)
-      setIsAdmin(me?.user?.role === 'admin')
+      setRole(me.user?.role ?? null)
       setShowLoginForm(!me.user)
       setNextPlaceAt(me.nextPlaceAt)
     } catch (err) {
@@ -61,7 +73,7 @@ function App() {
     await logout()
     setUserEmail(null)
     setDisplayName(null)
-    setIsAdmin(false)
+    setRole(null)
     clearPixelInfo()
     setShowLoginForm(true)
     setNextPlaceAt(0)
@@ -109,14 +121,22 @@ function App() {
         .catch((err) => console.error(`GET /api/canvas failed after ${reason}`, err))
     }
 
-    return connectSocket({
+    const socket = connectSocket({
       onOpen: () => {
         // The first socket of the page load lines up with the initial canvas fetch.
         if (hasOpenedSocket.current) reloadCanvas('switching account')
         hasOpenedSocket.current = true
+
+        // The server forgets chat membership with the old socket; join again.
+        if (chatOpenRef.current) {
+          if (chatJoinSent.current) dispatchChat({ type: 'rejoining' })
+          chatJoinSent.current = socket.send({ type: 'chat-join' })
+        }
       },
       onMessage: (msg) => {
-        if (msg.type === 'pixel') {
+        if (isChatMessage(msg)) {
+          dispatchChat({ type: 'server', msg })
+        } else if (msg.type === 'pixel') {
           canvasRef.current?.paintPixel(msg.x, msg.y, msg.color)
           invalidatePixel(msg.x, msg.y)
         } else if (msg.type === 'region') {
@@ -139,7 +159,27 @@ function App() {
       },
       onReconnect: () => reloadCanvas('reconnect'),
     })
+    socketRef.current = socket
+    return () => {
+      socket.close()
+      if (socketRef.current === socket) socketRef.current = null
+    }
   }, [authReady, socketIdentity])
+
+  function openChat() {
+    chatOpenRef.current = true
+    setChatOpen(true)
+    dispatchChat({ type: 'reset' })
+    // If the socket isn't open yet, onOpen sends the join when it is.
+    chatJoinSent.current = socketRef.current?.send({ type: 'chat-join' }) ?? false
+  }
+
+  function closeChat() {
+    chatOpenRef.current = false
+    chatJoinSent.current = false
+    setChatOpen(false)
+    socketRef.current?.send({ type: 'chat-leave' })
+  }
 
   async function handlePixelClick(x: number, y: number) {
     try {
@@ -163,6 +203,14 @@ function App() {
         <div className="brand">
           <h1>UTPlace</h1>
           {online !== null && <OnlineButton online={online} />}
+          <button
+            type="button"
+            className="chat-toggle"
+            aria-pressed={chatOpen}
+            onClick={() => (chatOpen ? closeChat() : openChat())}
+          >
+            Chat
+          </button>
         </div>
         {isAdmin &&
           <AdminPanel size={canvas} />
@@ -188,6 +236,19 @@ function App() {
       )}
       <CanvasView ref={canvasRef} canvas={canvas} onPixelClick={handlePixelClick} onHoverPixel={setHover} />
       <PixelTooltip hover={hover} isAdmin={isAdmin} />
+      {chatOpen && (
+        <ChatPanel
+          state={chat}
+          canSend={userEmail !== null}
+          isMod={isMod}
+          onSend={(text) => {
+            dispatchChat({ type: 'clear-error' })
+            return socketRef.current?.send({ type: 'chat-send', text }) ?? false
+          }}
+          onClearError={() => dispatchChat({ type: 'clear-error' })}
+          onClose={closeChat}
+        />
+      )}
       <footer>
         <Palette selected={color} onSelect={setColor} />
         <CooldownTimer nextPlaceAt={nextPlaceAt} />

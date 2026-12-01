@@ -6,6 +6,8 @@ import {
 } from '@utplace/shared'
 import type {
   AnnounceBody,
+  ChatDeleteBody,
+  ChatMuteBody,
   DisplayNameBody,
   DisplayNameResponse,
   ExchangeBody,
@@ -102,6 +104,28 @@ export async function getPublicOnline(): Promise<PublicOnlineResponse> {
 /** Admin only: who's connected right now. */
 export async function getOnline(): Promise<OnlineResponse> {
   return json(await fetch('/api/admin/online'))
+}
+
+/** Mods and admins: remove a chat message for everyone. */
+export async function deleteChatMessage(body: ChatDeleteBody): Promise<{ ok: boolean }> {
+  return json(
+    await fetch('/api/mod/chat/delete', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  )
+}
+
+/** Mods and admins: mute the author of a chat message (also removes the message). */
+export async function muteChatAuthor(body: ChatMuteBody): Promise<{ ok: boolean }> {
+  return json(
+    await fetch('/api/mod/chat/mute', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  )
 }
 
 /** Change (or clear, with '') the name others see. */

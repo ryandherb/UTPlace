@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from 'ws'
-import { ANNOUNCEMENT_TTL_SECONDS, type ServerMessage } from '@utplace/shared'
+import { ANNOUNCEMENT_TTL_SECONDS, ClientMessage, type ServerMessage } from '@utplace/shared'
 import { keys, redis, subscriber } from './redis.ts'
 import { getSessionUser } from './auth.ts'
 import { addConnection, getPresence, onlineCount, removeConnection, startPresenceHeartbeat } from './presence.ts'
+import { deliverChat, joinChat, leaveChat, sendChat, startChatHeartbeat } from './chat.ts'
 
 /**
  * Real-time fan-out.
@@ -82,18 +83,20 @@ export async function clearAnnouncement(): Promise<void> {
 }
 
 export async function registerWebSocket(app: FastifyInstance): Promise<void> {
-  await subscriber.subscribe(keys.pixelChannel)
+  await subscriber.subscribe(keys.pixelChannel, keys.chatChannel)
   subscriber.on('message', (channel, message) => {
     if (channel === keys.pixelChannel) sendToAll(message)
+    else if (channel === keys.chatChannel) deliverChat(message)
   })
 
   const stopHeartbeat = startPresenceHeartbeat(
     () => scheduleOnlineBroadcast(app),
     (err) => app.log.error(err, 'Presence heartbeat failed'),
   )
+  const stopChatHeartbeat = startChatHeartbeat((err) => app.log.error(err, 'Chat heartbeat failed'))
   app.addHook('onClose', async () => {
     clearTimeout(onlineBroadcastTimer)
-    await stopHeartbeat()
+    await Promise.all([stopHeartbeat(), stopChatHeartbeat()])
   })
 
   app.get('/ws', { websocket: true }, (socket, req) => {
@@ -102,12 +105,11 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
 
     // The browser sends the session cookie with the upgrade request. Identity is fixed for
     // the life of the socket; the client reconnects when it logs in or out.
-    const presence = getSessionUser(req)
-      .catch((err) => {
-        app.log.error(err, 'Failed to read session for WebSocket')
-        return null
-      })
-      .then((user) => addConnection(user?.id ?? null))
+    const user = getSessionUser(req).catch((err) => {
+      app.log.error(err, 'Failed to read session for WebSocket')
+      return null
+    })
+    const presence = user.then((u) => addConnection(u?.id ?? null))
     presence
       .then(async () => {
         scheduleOnlineBroadcast(app)
@@ -127,12 +129,30 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
 
     socket.on('close', () => {
       sockets.delete(socket)
+      leaveChat(socket).catch((err) => app.log.error(err, 'Failed to leave chat on close'))
       presence
         .then((member) => removeConnection(member))
         .then(() => scheduleOnlineBroadcast(app))
         .catch((err) => app.log.error(err, 'Failed to remove WebSocket presence'))
     })
-    // Clients don't send anything yet; pixels go through POST /api/pixel so auth/cooldown
-    // stay in normal HTTP handlers. Add socket.on('message', ...) here if that changes.
+    // Clients only send chat over the socket. Pixels still go through POST /api/pixel so
+    // auth/cooldown stay in normal HTTP handlers. Bad frames are ignored.
+    socket.on('message', (raw) => {
+      let parsed: ReturnType<typeof ClientMessage.safeParse>
+      try {
+        parsed = ClientMessage.safeParse(JSON.parse(raw.toString()))
+      } catch {
+        return
+      }
+      if (!parsed.success) return
+      const msg = parsed.data
+      user
+        .then((u) => {
+          if (msg.type === 'chat-join') return joinChat(socket, u)
+          if (msg.type === 'chat-leave') return leaveChat(socket)
+          return sendChat(socket, msg.text)
+        })
+        .catch((err) => app.log.error(err, `Failed to handle ${msg.type}`))
+    })
   })
 }

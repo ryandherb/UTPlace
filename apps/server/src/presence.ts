@@ -4,7 +4,8 @@ import { keys, redis } from './redis.ts'
 /**
  * Who's connected, across every server instance.
  *
- * Each open WebSocket is one member of the `presence` sorted set:
+ * Each open WebSocket is one member of a sorted set (one set per thing being tracked:
+ * the whole site, the chat channel, ...):
  *   member = "<instanceId>|<connectionId>|<userId, or empty if logged out>"
  *   score  = last heartbeat (unix ms)
  * Every instance re-scores its own connections every HEARTBEAT_MS. A member that hasn't
@@ -18,9 +19,6 @@ const STALE_MS = 75_000
 /** Identifies this server process in presence members. */
 const INSTANCE_ID = randomUUID()
 
-/** This instance's live members, so the heartbeat can refresh them. */
-const local = new Set<string>()
-
 export type Presence = {
   /** Open sockets, logged in or not (one person with 3 tabs = 3). */
   connections: number
@@ -30,61 +28,88 @@ export type Presence = {
   users: Map<string, number>
 }
 
-/** Register a new connection; returns its member id, to pass to removeConnection. */
-export async function addConnection(userId: string | null): Promise<string> {
-  const member = `${INSTANCE_ID}|${randomUUID()}|${userId ?? ''}`
-  local.add(member)
-  await redis.zadd(keys.presence, Date.now(), member)
-  return member
+export type PresenceSet = {
+  /** Register a connection; returns its member id, to pass to remove. */
+  add(userId: string | null): Promise<string>
+  remove(member: string): Promise<void>
+  /** Everyone currently in the set (stale members excluded). */
+  get(): Promise<Presence>
+  /**
+   * Start refreshing this instance's members. `onSwept` runs when stale members
+   * (from a crashed instance) were removed, so the caller can rebroadcast.
+   * Returns a function that stops the heartbeat and removes this instance's members.
+   */
+  startHeartbeat(onSwept: () => void, onError: (err: unknown) => void): () => Promise<void>
 }
 
-export async function removeConnection(member: string): Promise<void> {
-  local.delete(member)
-  await redis.zrem(keys.presence, member)
+/** The user id stored in a member string, or null for a logged-out connection. */
+export function memberUserId(member: string): string | null {
+  return member.split('|')[2] || null
 }
 
-/** Everyone currently connected (stale members excluded). */
-export async function getPresence(): Promise<Presence> {
-  const members = await redis.zrangebyscore(keys.presence, Date.now() - STALE_MS, '+inf')
-  const users = new Map<string, number>()
-  let anonymous = 0
-  for (const member of members) {
-    const userId = member.split('|')[2]
-    if (userId) users.set(userId, (users.get(userId) ?? 0) + 1)
-    else anonymous++
+export function createPresenceSet(key: string): PresenceSet {
+  /** This instance's live members, so the heartbeat can refresh them. */
+  const local = new Set<string>()
+
+  return {
+    async add(userId) {
+      const member = `${INSTANCE_ID}|${randomUUID()}|${userId ?? ''}`
+      local.add(member)
+      await redis.zadd(key, Date.now(), member)
+      return member
+    },
+
+    async remove(member) {
+      local.delete(member)
+      await redis.zrem(key, member)
+    },
+
+    async get() {
+      const members = await redis.zrangebyscore(key, Date.now() - STALE_MS, '+inf')
+      const users = new Map<string, number>()
+      let anonymous = 0
+      for (const member of members) {
+        const userId = memberUserId(member)
+        if (userId) users.set(userId, (users.get(userId) ?? 0) + 1)
+        else anonymous++
+      }
+      return { connections: members.length, anonymous, users }
+    },
+
+    startHeartbeat(onSwept, onError) {
+      const timer = setInterval(async () => {
+        try {
+          const now = Date.now()
+          const pipeline = redis.pipeline()
+          for (const member of local) pipeline.zadd(key, now, member)
+          pipeline.zremrangebyscore(key, '-inf', now - STALE_MS)
+          const results = await pipeline.exec()
+          const swept = Number(results?.at(-1)?.[1] ?? 0)
+          if (swept > 0) onSwept()
+        } catch (err) {
+          onError(err)
+        }
+      }, HEARTBEAT_MS)
+      timer.unref()
+
+      return async () => {
+        clearInterval(timer)
+        if (local.size > 0) await redis.zrem(key, ...local)
+        local.clear()
+      }
+    },
   }
-  return { connections: members.length, anonymous, users }
 }
+
+/** Every open WebSocket on the site. */
+const site = createPresenceSet(keys.presence)
+
+export const addConnection = site.add
+export const removeConnection = site.remove
+export const getPresence = site.get
+export const startPresenceHeartbeat = site.startHeartbeat
 
 /** The public "N online" number: distinct logged-in people plus logged-out sockets. */
 export function onlineCount(p: Presence): number {
   return p.users.size + p.anonymous
-}
-
-/**
- * Start refreshing this instance's members. `onSwept` runs when stale members
- * (from a crashed instance) were removed, so the caller can rebroadcast the count.
- * Returns a function that stops the heartbeat and removes this instance's members.
- */
-export function startPresenceHeartbeat(onSwept: () => void, onError: (err: unknown) => void): () => Promise<void> {
-  const timer = setInterval(async () => {
-    try {
-      const now = Date.now()
-      const pipeline = redis.pipeline()
-      for (const member of local) pipeline.zadd(keys.presence, now, member)
-      pipeline.zremrangebyscore(keys.presence, '-inf', now - STALE_MS)
-      const results = await pipeline.exec()
-      const swept = Number(results?.at(-1)?.[1] ?? 0)
-      if (swept > 0) onSwept()
-    } catch (err) {
-      onError(err)
-    }
-  }, HEARTBEAT_MS)
-  timer.unref()
-
-  return async () => {
-    clearInterval(timer)
-    if (local.size > 0) await redis.zrem(keys.presence, ...local)
-    local.clear()
-  }
 }

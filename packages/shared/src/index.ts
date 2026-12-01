@@ -263,6 +263,52 @@ export function publicName(displayName: string | null, email: string | null): st
 }
 
 // ---------------------------------------------------------------------------
+// Chat: one global, IRC-style channel. Nothing is stored; you see what is said
+// from the moment you join (open the panel) until you leave.
+// ---------------------------------------------------------------------------
+
+export const CHAT_MESSAGE_MAX_LENGTH = 300
+
+/** At most CHAT_RATE_LIMIT_COUNT messages per CHAT_RATE_LIMIT_WINDOW_SECONDS per user. */
+export const CHAT_RATE_LIMIT_COUNT = 5
+export const CHAT_RATE_LIMIT_WINDOW_SECONDS = 10
+
+/** Longest mute a mod can hand out (24 hours). */
+export const CHAT_MUTE_MAX_MINUTES = 24 * 60
+
+/** POST /api/mod/chat/delete: remove a message for everyone in the channel. */
+export const ChatDeleteBody = z.object({
+  id: z.string().uuid(),
+})
+export type ChatDeleteBody = z.infer<typeof ChatDeleteBody>
+
+/**
+ * POST /api/mod/chat/mute: mute the author of a message. Mutes go by message id so
+ * user ids never reach clients. The message is also deleted.
+ */
+export const ChatMuteBody = z.object({
+  messageId: z.string().uuid(),
+  minutes: z.number().int().min(1).max(CHAT_MUTE_MAX_MINUTES),
+})
+export type ChatMuteBody = z.infer<typeof ChatMuteBody>
+
+export const CHAT_ERROR_REASONS = ['not-logged-in', 'banned', 'muted', 'rate-limited', 'invalid'] as const
+
+// ---------------------------------------------------------------------------
+// WebSocket messages (client -> server)
+// ---------------------------------------------------------------------------
+
+export const ClientMessage = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('chat-join') }),
+  z.object({ type: z.literal('chat-leave') }),
+  z.object({
+    type: z.literal('chat-send'),
+    text: z.string().trim().min(1).max(CHAT_MESSAGE_MAX_LENGTH),
+  }),
+])
+export type ClientMessage = z.input<typeof ClientMessage>
+
+// ---------------------------------------------------------------------------
 // WebSocket messages (server -> client)
 // ---------------------------------------------------------------------------
 
@@ -304,6 +350,51 @@ export const ServerMessage = z.discriminatedUnion('type', [
     type: z.literal('resize'),
     width: z.number(),
     height: z.number(),
+  }),
+  z.object({
+    /** Someone said something. Carries their public name only, no id or email. */
+    type: z.literal('chat-message'),
+    id: z.string(),
+    name: z.string(),
+    text: z.string(),
+    /** Unix ms. */
+    sentAt: z.number(),
+  }),
+  z.object({
+    /** Sent only to the socket that just joined: who is in the channel now. */
+    type: z.literal('chat-joined'),
+    /** Public names of logged-in members, sorted. */
+    members: z.array(z.string()),
+    /** Logged-out sockets watching the channel. */
+    lurkers: z.number(),
+  }),
+  z.object({
+    /** A logged-in user entered the channel (their first tab to join). */
+    type: z.literal('chat-join'),
+    name: z.string(),
+  }),
+  z.object({
+    /** A logged-in user left the channel (their last tab left). */
+    type: z.literal('chat-part'),
+    name: z.string(),
+  }),
+  z.object({
+    /** Full member list, sent when stale members (a crashed server) were cleared out. */
+    type: z.literal('chat-members'),
+    members: z.array(z.string()),
+    lurkers: z.number(),
+  }),
+  z.object({
+    /** A mod removed a message. */
+    type: z.literal('chat-delete'),
+    id: z.string(),
+  }),
+  z.object({
+    /** Sent only to the socket whose chat-send was refused. */
+    type: z.literal('chat-error'),
+    reason: z.enum(CHAT_ERROR_REASONS),
+    /** Unix ms when a mute or rate limit ends. */
+    until: z.number().optional(),
   }),
 ])
 export type ServerMessage = z.infer<typeof ServerMessage>

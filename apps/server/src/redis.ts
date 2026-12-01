@@ -25,4 +25,14 @@ export const keys = {
   presence: 'presence',
   /** The current admin announcement (JSON ServerMessage), set with a TTL. */
   announcement: 'announcement',
+  /** Pub/sub channel for chat; only sockets that joined chat receive it. */
+  chatChannel: 'chat',
+  /** Sorted set of sockets in the chat channel (same format as presence). */
+  chatMembers: 'chat:members',
+  /** Present (with a TTL) while a user is muted in chat. */
+  chatMute: (userId: string) => `chat:mute:${userId}`,
+  /** Counter of messages sent in the current rate-limit window. */
+  chatRate: (userId: string) => `chat:rate:${userId}`,
+  /** Who wrote a chat message, kept briefly so mods can mute by message. */
+  chatMsgAuthor: (messageId: string) => `chat:msg:${messageId}`,
 } as const

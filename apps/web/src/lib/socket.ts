@@ -1,4 +1,4 @@
-import { ServerMessage } from '@utplace/shared'
+import { type ClientMessage, ServerMessage } from '@utplace/shared'
 
 const INITIAL_BACKOFF_MS = 500
 const MAX_BACKOFF_MS = 30_000
@@ -15,7 +15,18 @@ type SocketHandlers = {
   onReconnect?: () => void
 }
 
-export function connectSocket({ onOpen, onMessage, onReconnect }: SocketHandlers): () => void {
+export type SocketHandle = {
+  /** Stop for good: close the socket and don't reconnect. */
+  close: () => void
+  /**
+   * Send a message if the socket is open; otherwise it is dropped. Returns whether it
+   * was sent. Anything that must survive a reconnect (like being in chat) should be
+   * re-sent from onOpen.
+   */
+  send: (msg: ClientMessage) => boolean
+}
+
+export function connectSocket({ onOpen, onMessage, onReconnect }: SocketHandlers): SocketHandle {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
   const url = `${proto}://${location.host}/ws`
 
@@ -78,10 +89,17 @@ export function connectSocket({ onOpen, onMessage, onReconnect }: SocketHandlers
 
   connect()
 
-  return () => {
-    stopped = true
-    clearTimeout(retryTimer)
-    window.removeEventListener('online', handleOnline)
-    ws?.close()
+  return {
+    close() {
+      stopped = true
+      clearTimeout(retryTimer)
+      window.removeEventListener('online', handleOnline)
+      ws?.close()
+    },
+    send(msg) {
+      if (ws?.readyState !== WebSocket.OPEN) return false
+      ws.send(JSON.stringify(msg))
+      return true
+    },
   }
 }

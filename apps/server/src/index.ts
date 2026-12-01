@@ -11,6 +11,7 @@ import { pixelRoutes } from './routes/pixel.ts'
 import { authRoutes } from './routes/auth.ts'
 import { adminRoutes } from './routes/admin.ts'
 import { onlineRoutes } from './routes/online.ts'
+import { chatRoutes } from './routes/chat.ts'
 
 const app = Fastify({
   logger: {
@@ -19,7 +20,8 @@ const app = Fastify({
 })
 
 await app.register(cookie, { secret: env.SESSION_SECRET })
-await app.register(websocket)
+// Clients only send small chat frames; anything bigger closes the socket.
+await app.register(websocket, { options: { maxPayload: 4096 } })
 app.decorateRequest('user', null)
 
 await registerWebSocket(app)
@@ -29,6 +31,7 @@ await app.register(pixelRoutes)
 await app.register(authRoutes)
 await app.register(onlineRoutes)
 await app.register(adminRoutes)
+await app.register(chatRoutes)
 
 const shutdown = async () => {
   await app.close()
