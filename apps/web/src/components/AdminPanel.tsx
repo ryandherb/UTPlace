@@ -8,6 +8,7 @@ import {
 } from '@utplace/shared'
 import { announce, clearAnnouncement, fillRegion, getOnline, resizeCanvas } from '../lib/api.ts'
 import { Palette } from './Palette.tsx'
+import { HeaderButton } from './HeaderButton.tsx'
 
 /**
  * Admin-only tools: fill a rectangle of the canvas with one color
@@ -76,14 +77,9 @@ export default function AdminPanel({ size }: { size: CanvasSize | null }) {
 
   return (
     <div className="admin">
-      <button
-        type="button"
-        className="admin-toggle"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
+      <HeaderButton aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         Admin {open ? '▴' : '▾'}
-      </button>
+      </HeaderButton>
 
       {open && (
         <div className="admin-panel">

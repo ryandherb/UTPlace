@@ -117,7 +117,7 @@ export function ChatPanel({ state, canSend, isMod, onSend, onClearError, onClose
   return (
     <aside className="chat" aria-label="Chat">
       <div className="chat-header">
-        <h2>#general</h2>
+        <h2>Chat</h2>
         <button type="button" className="link-button" onClick={onClose}>
           Leave
         </button>

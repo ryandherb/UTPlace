@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PublicOnlineResponse } from '@utplace/shared'
 import { getPublicOnline } from '../lib/api.ts'
+import { HeaderButton } from './HeaderButton.tsx'
 
 const REFRESH_MS = 10_000
 
@@ -50,15 +51,9 @@ export function OnlineButton({ online }: { online: number }) {
 
   return (
     <div className="online" ref={rootRef}>
-      <button
-        type="button"
-        className="online-count"
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        onClick={() => setOpen((o) => !o)}
-      >
+      <HeaderButton dot aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((o) => !o)}>
         {online.toLocaleString()} online
-      </button>
+      </HeaderButton>
 
       {open && (
         <div className="online-popover" role="dialog" aria-label="Who's online">

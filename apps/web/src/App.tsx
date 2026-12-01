@@ -17,6 +17,7 @@ import { type Announcement, isDismissed } from './lib/announcement.ts'
 import { ChatPanel } from './components/ChatPanel.tsx'
 import { chatReducer, initialChatState, isChatMessage } from './lib/chat.ts'
 import { HistoryExport } from './components/HistoryExport.tsx'
+import { HeaderButton } from './components/HeaderButton.tsx'
 
 type ApiError = Error & { status?: number; body?: { nextPlaceAt?: number } }
 
@@ -205,17 +206,12 @@ function App() {
         <div className="brand">
           <h1>UTPlace</h1>
           {online !== null && <OnlineButton online={online} />}
-          <button
-            type="button"
-            className="chat-toggle"
-            aria-pressed={chatOpen}
-            onClick={() => (chatOpen ? closeChat() : openChat())}
-          >
+          <HeaderButton aria-pressed={chatOpen} onClick={() => (chatOpen ? closeChat() : openChat())}>
             Chat
-          </button>
-          <button type="button" className="history-toggle" onClick={() => setHistoryOpen(true)}>
+          </HeaderButton>
+          <HeaderButton aria-pressed={historyOpen} onClick={() => setHistoryOpen(true)}>
             History
-          </button>
+          </HeaderButton>
         </div>
         {isAdmin &&
           <AdminPanel size={canvas} />
@@ -229,9 +225,7 @@ function App() {
             <div className="account">
               <DisplayNameEditor email={userEmail} displayName={displayName} onChange={setDisplayName} />
               {isAdmin && <span className="role-badge">Admin</span>}
-              <button type="button" className="link-button" onClick={handleLogout}>
-                Log out
-              </button>
+              <HeaderButton onClick={handleLogout}>Log out</HeaderButton>
             </div>
           )
         )}

@@ -236,7 +236,6 @@ h1 {
   position: relative;
 }
 
-.admin-toggle,
 .admin-panel button[type='submit'] {
   font: inherit;
   padding: 0.35rem 0.6rem;
@@ -321,35 +320,57 @@ h1 {
   gap: 0.75rem;
 }
 
-.online {
-  position: relative;
-}
-
-.online-count {
+/* The standard top-bar button (components/HeaderButton.tsx). */
+.header-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
   font: inherit;
   font-size: 0.875rem;
-  padding: 0.15rem 0.5rem;
+  line-height: 1.25;
+  padding: 0.25rem 0.75rem;
   color: #52525b;
-  background: none;
+  background: #fff;
   border: 1px solid #e4e4e7;
   border-radius: 999px;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
 }
 
-.online-count::before {
+.header-button:hover {
+  color: #18181b;
+  background: #f4f4f5;
+  border-color: #d4d4d8;
+}
+
+.header-button[aria-pressed='true'],
+.header-button[aria-expanded='true'] {
+  color: #18181b;
+  background: #f4f4f5;
+  border-color: #a1a1aa;
+}
+
+.header-button:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.header-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.header-button--dot::before {
   content: '';
-  display: inline-block;
   width: 0.45rem;
   height: 0.45rem;
-  margin-right: 0.4rem;
   border-radius: 50%;
   background: #16a34a;
-  vertical-align: 0.05rem;
 }
 
-.online-count:hover,
-.online-count[aria-expanded='true'] {
-  background: #f4f4f5;
+.online {
+  position: relative;
 }
 
 .online-popover {
@@ -468,22 +489,6 @@ h1 {
 }
 
 /* Chat: a drawer over the bottom-right of the canvas, so the grid layout is unchanged. */
-
-.chat-toggle {
-  font: inherit;
-  font-size: 0.875rem;
-  padding: 0.15rem 0.6rem;
-  color: #52525b;
-  background: none;
-  border: 1px solid #e4e4e7;
-  border-radius: 999px;
-  cursor: pointer;
-}
-
-.chat-toggle:hover,
-.chat-toggle[aria-pressed='true'] {
-  background: #f4f4f5;
-}
 
 .chat {
   position: fixed;
@@ -634,15 +639,6 @@ h1 {
   .chat-members {
     display: none;
   }
-}
-
-.history-toggle {
-  font: inherit;
-  padding: 0.4rem 0.7rem;
-  border: 1px solid #d4d4d8;
-  border-radius: 6px;
-  background: #fff;
-  cursor: pointer;
 }
 
 .history-backdrop {
