@@ -1,4 +1,5 @@
 import type {
+  AnnounceBody,
   ExchangeBody,
   MeResponse,
   PlacePixelBody,
@@ -43,6 +44,22 @@ export async function fillRegion(body: RegionBody): Promise<RegionResponse> {
       body: JSON.stringify(body),
     }),
   )
+}
+
+/** Admin only: show a banner to every user (replaces any current one). */
+export async function announce(body: AnnounceBody): Promise<{ ok: boolean }> {
+  return json(
+    await fetch('/api/admin/announce', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  )
+}
+
+/** Admin only: take the current announcement down for everyone. */
+export async function clearAnnouncement(): Promise<{ ok: boolean }> {
+  return json(await fetch('/api/admin/announce', { method: 'DELETE' }))
 }
 
 export async function getMe(): Promise<MeResponse> {

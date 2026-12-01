@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from 'ws'
-import type { ServerMessage } from '@utplace/shared'
+import { ANNOUNCEMENT_TTL_SECONDS, type ServerMessage } from '@utplace/shared'
 import { keys, redis, subscriber } from './redis.ts'
 
 /**
@@ -33,6 +33,24 @@ export async function publishRegion(x1: number, y1: number, x2: number, y2: numb
   await redis.publish(keys.pixelChannel, JSON.stringify(msg))
 }
 
+/**
+ * Show a banner to every live user. It is also kept in Redis until it expires,
+ * so people who connect (or reconnect) later get it right after 'hello'.
+ */
+export async function publishAnnouncement(message: string): Promise<void> {
+  const msg: ServerMessage = { type: 'announcement', message, sentAt: Date.now() }
+  const data = JSON.stringify(msg)
+  await redis.set(keys.announcement, data, 'EX', ANNOUNCEMENT_TTL_SECONDS)
+  await redis.publish(keys.pixelChannel, data)
+}
+
+/** Take the current announcement down for everyone. */
+export async function clearAnnouncement(): Promise<void> {
+  const msg: ServerMessage = { type: 'announcement-clear' }
+  await redis.del(keys.announcement)
+  await redis.publish(keys.pixelChannel, JSON.stringify(msg))
+}
+
 export async function registerWebSocket(app: FastifyInstance): Promise<void> {
   await subscriber.subscribe(keys.pixelChannel)
   subscriber.on('message', (channel, message) => {
@@ -43,6 +61,15 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
     sockets.add(socket)
     const hello: ServerMessage = { type: 'hello', online: sockets.size }
     socket.send(JSON.stringify(hello))
+
+    // Catch this client up on an announcement it missed. (If one is published in the
+    // meantime it may arrive twice; the client treats the same sentAt as the same banner.)
+    redis
+      .get(keys.announcement)
+      .then((announcement) => {
+        if (announcement && socket.readyState === socket.OPEN) socket.send(announcement)
+      })
+      .catch((err) => app.log.error(err, 'Failed to read current announcement'))
 
     socket.on('close', () => sockets.delete(socket))
     // Clients don't send anything yet; pixels go through POST /api/pixel so auth/cooldown

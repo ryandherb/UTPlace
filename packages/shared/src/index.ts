@@ -103,6 +103,17 @@ export const MeResponse = z.object({
 })
 export type MeResponse = z.infer<typeof MeResponse>
 
+/** How long an announcement stays up (and is shown to people who connect later). */
+export const ANNOUNCEMENT_TTL_SECONDS = 60 * 60
+
+export const ANNOUNCEMENT_MAX_LENGTH = 500
+
+/** POST /api/admin/announce: show a banner to every user. */
+export const AnnounceBody = z.object({
+  message: z.string().trim().min(1).max(ANNOUNCEMENT_MAX_LENGTH),
+})
+export type AnnounceBody = z.infer<typeof AnnounceBody>
+
 // ---------------------------------------------------------------------------
 // WebSocket messages (server -> client)
 // ---------------------------------------------------------------------------
@@ -124,6 +135,16 @@ export const ServerMessage = z.discriminatedUnion('type', [
     x1: z.number(), y1: z.number(),
     x2: z.number(), y2: z.number(),
     color: z.number(),
-  })
+  }),
+  z.object({
+    type: z.literal('announcement'),
+    message: z.string(),
+    /** Unix ms. Doubles as the announcement's id (for dismissal). */
+    sentAt: z.number(),
+  }),
+  z.object({
+    /** The admin took the current announcement down. */
+    type: z.literal('announcement-clear'),
+  }),
 ])
 export type ServerMessage = z.infer<typeof ServerMessage>

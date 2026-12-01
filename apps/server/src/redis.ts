@@ -17,4 +17,6 @@ export const keys = {
   session: (sessionId: string) => `session:${sessionId}`,
   /** Pub/sub channel that carries pixel updates between server instances. */
   pixelChannel: 'pixels',
+  /** The current admin announcement (JSON ServerMessage), set with a TTL. */
+  announcement: 'announcement',
 } as const

@@ -5,10 +5,15 @@ interface Props {
 }
 
 export function CooldownTimer({ nextPlaceAt }: Props) {
+  // Remount on every new deadline so `now` starts fresh from the useState
+  // initializer, instead of resetting it with setState inside the effect.
+  return <Countdown key={nextPlaceAt} nextPlaceAt={nextPlaceAt} />
+}
+
+function Countdown({ nextPlaceAt }: Props) {
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
-    setNow(Date.now())
     if (nextPlaceAt <= Date.now()) return
 
     const intervalId = setInterval(() => {
