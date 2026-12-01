@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ANNOUNCEMENT_MAX_LENGTH,
   ANNOUNCEMENT_TTL_SECONDS,
   MAX_CANVAS_DIMENSION,
-  type CanvasSize,
+  PALETTE,
   SUSPICIOUS_DEFAULT_DAYS,
+  type CanvasSize,
   type OnlineResponse,
   type SuspectAccount,
   type SuspiciousResponse,
@@ -14,10 +16,12 @@ import { Palette } from './Palette.tsx'
 import { HeaderButton } from './HeaderButton.tsx'
 
 /**
- * Admin-only tools: fill a rectangle of the canvas with one color
- * (POST /api/admin/region), resize the canvas (POST /api/admin/resize), see who's
- * online (GET /api/admin/online) and broadcast a banner to every user (POST/DELETE /api/admin/announce). The server re-checks the role, so hiding
- * this component is only cosmetic.
+ * Admin-only tools, in a full-screen console: see who's online (GET /api/admin/online),
+ * broadcast a banner (POST/DELETE /api/admin/announce), review suspicious accounts
+ * (GET /api/admin/suspicious), and, in the danger zone, fill a rectangle with one color
+ * (POST /api/admin/region) or resize the canvas (POST /api/admin/resize). Both danger
+ * zone actions go through a confirmation dialog first. The server re-checks the role,
+ * so hiding this component is only cosmetic.
  */
 
 type Status =
@@ -27,6 +31,9 @@ type Status =
   | { kind: 'error'; message: string }
 
 type Corners = { x1: number; y1: number; x2: number; y2: number }
+
+/** A fill of more pixels than this asks the admin to type the confirmation word. */
+const LARGE_FILL_PIXELS = 10_000
 
 function errorMessage(err: unknown, fallback: string): string {
   const e = err as Error & { status?: number }
@@ -43,20 +50,6 @@ function clamp(n: number, max: number): number {
 /** Current canvas size; null until the canvas has loaded. */
 export default function AdminPanel({ size }: { size: CanvasSize | null }) {
   const [open, setOpen] = useState(false)
-  const [rawCorners, setCorners] = useState<Corners>({ x1: 0, y1: 0, x2: 9, y2: 9 })
-  const [color, setColor] = useState(0)
-  const [status, setStatus] = useState<Status>({ kind: 'idle' })
-
-  const maxX = (size?.width ?? 1) - 1
-  const maxY = (size?.height ?? 1) - 1
-  // Clamped at render time, so the selection stays on the board if the canvas shrinks.
-  const corners: Corners = {
-    x1: Math.min(rawCorners.x1, maxX), y1: Math.min(rawCorners.y1, maxY),
-    x2: Math.min(rawCorners.x2, maxX), y2: Math.min(rawCorners.y2, maxY),
-  }
-  const width = Math.abs(corners.x2 - corners.x1) + 1
-  const height = Math.abs(corners.y2 - corners.y1) + 1
-  const sending = status.kind === 'sending'
 
   useEffect(() => {
     if (!open) return
@@ -66,26 +59,6 @@ export default function AdminPanel({ size }: { size: CanvasSize | null }) {
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [open])
-
-  function update(key: keyof Corners, value: string) {
-    const max = key.startsWith('x') ? maxX : maxY
-    setCorners({ ...corners, [key]: clamp(Number(value), max) })
-    if (status.kind !== 'sending') setStatus({ kind: 'idle' })
-  }
-
-  async function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
-    e.preventDefault()
-    const pixels = width * height
-    if (pixels > 10_000 && !window.confirm(`Overwrite ${pixels.toLocaleString()} pixels?`)) return
-
-    setStatus({ kind: 'sending' })
-    try {
-      await fillRegion({ ...corners, color })
-      setStatus({ kind: 'done', message: `Filled ${width}×${height} region.` })
-    } catch (err) {
-      setStatus({ kind: 'error', message: errorMessage(err, 'Fill failed.') })
-    }
-  }
 
   return (
     <div className="admin">
@@ -107,62 +80,216 @@ export default function AdminPanel({ size }: { size: CanvasSize | null }) {
               </button>
             </header>
             <div className="admin-grid">
-              <form className="admin-section admin-tile" onSubmit={handleSubmit}>
-                <h2>Fill region</h2>
-
-                <div className="admin-corners">
-                  {(['x1', 'y1', 'x2', 'y2'] as const).map((key) => (
-                    <label key={key}>
-                      {key}
-                      <input
-                        type="number"
-                        min={0}
-                        max={key.startsWith('x') ? maxX : maxY}
-                        value={corners[key]}
-                        onChange={(e) => update(key, e.target.value)}
-                        disabled={sending}
-                        required
-                      />
-                    </label>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  className="link-button"
-                  onClick={() => setCorners({ x1: 0, y1: 0, x2: maxX, y2: maxY })}
-                  disabled={sending}
-                >
-                  Select whole canvas
-                </button>
-
-                <Palette selected={color} onSelect={setColor} />
-
-                <div className="admin-actions">
-                  <span className="admin-size">
-                    {width}×{height} = {(width * height).toLocaleString()} px
-                  </span>
-                  <button type="submit" disabled={sending}>
-                    {sending ? 'Filling…' : 'Fill'}
-                  </button>
-                </div>
-
-                {status.kind === 'done' && (
-                  <p className="login-message login-message--success" role="status">{status.message}</p>
-                )}
-                {status.kind === 'error' && (
-                  <p className="login-message login-message--error" role="alert">{status.message}</p>
-                )}
-              </form>
               <OnlineList />
-              {size && <ResizeForm key={`${size.width}x${size.height}`} size={size} />}
               <AnnounceForm />
               <SuspiciousList />
+              <section className="admin-tile admin-tile--wide admin-danger" aria-labelledby="danger-title">
+                <h2 id="danger-title">Danger zone</h2>
+                <p className="admin-danger-note">
+                  These change the canvas for everyone, right away, and can't be undone.
+                </p>
+                <div className="admin-danger-tools">
+                  <FillForm size={size} />
+                  {size && <ResizeForm key={`${size.width}x${size.height}`} size={size} />}
+                </div>
+              </section>
             </div>
           </section>
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * "Are you sure?" over the console. Spells out what will happen; with `typeToConfirm`,
+ * the confirm button stays disabled until that word is typed. Escape cancels just this
+ * dialog, not the console behind it.
+ */
+function ConfirmDialog({ title, children, confirmLabel, typeToConfirm, onConfirm, onCancel }: {
+  title: string
+  children: ReactNode
+  confirmLabel: string
+  typeToConfirm?: string
+  onConfirm: () => void
+  onCancel: () => void
+}) {
+  const [typed, setTyped] = useState('')
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const ready = !typeToConfirm || typed.trim().toUpperCase() === typeToConfirm
+
+  const cancel = useRef(onCancel)
+  useEffect(() => {
+    cancel.current = onCancel
+  })
+
+  useEffect(() => {
+    // Focus the safe choice (or the box to type in), never the confirm button.
+    ;(inputRef.current ?? cancelRef.current)?.focus()
+    // Capture on window runs before the console's Escape handler on document.
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      cancel.current()
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [])
+
+  // Portaled to <body>: a <form> can't sit inside the Fill/Resize <form> that opens it.
+  return createPortal(
+    <div
+      className="admin-confirm-backdrop"
+      role="presentation"
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onCancel() }}
+    >
+      <form
+        className="admin-confirm"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="admin-confirm-title"
+        onSubmit={(e) => {
+          e.preventDefault()
+          // React bubbles through portals; don't let this reach the form that opened us.
+          e.stopPropagation()
+          if (ready) onConfirm()
+        }}
+      >
+        <h2 id="admin-confirm-title">{title}</h2>
+        <div className="admin-confirm-body">{children}</div>
+        {typeToConfirm && (
+          <label className="admin-confirm-type">
+            Type <strong>{typeToConfirm}</strong> to confirm
+            <input
+              ref={inputRef}
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </label>
+        )}
+        <div className="admin-confirm-actions">
+          <button type="button" ref={cancelRef} onClick={onCancel}>Cancel</button>
+          <button type="submit" className="admin-confirm-danger" disabled={!ready}>{confirmLabel}</button>
+        </div>
+      </form>
+    </div>,
+    document.body,
+  )
+}
+
+function FillForm({ size }: { size: CanvasSize | null }) {
+  const [rawCorners, setCorners] = useState<Corners>({ x1: 0, y1: 0, x2: 9, y2: 9 })
+  const [color, setColor] = useState(0)
+  const [status, setStatus] = useState<Status>({ kind: 'idle' })
+  const [confirming, setConfirming] = useState(false)
+
+  const maxX = (size?.width ?? 1) - 1
+  const maxY = (size?.height ?? 1) - 1
+  // Clamped at render time, so the selection stays on the board if the canvas shrinks.
+  const corners: Corners = {
+    x1: Math.min(rawCorners.x1, maxX), y1: Math.min(rawCorners.y1, maxY),
+    x2: Math.min(rawCorners.x2, maxX), y2: Math.min(rawCorners.y2, maxY),
+  }
+  const width = Math.abs(corners.x2 - corners.x1) + 1
+  const height = Math.abs(corners.y2 - corners.y1) + 1
+  const pixels = width * height
+  const wholeCanvas = size !== null && pixels === size.width * size.height
+  const sending = status.kind === 'sending'
+
+  function update(key: keyof Corners, value: string) {
+    const max = key.startsWith('x') ? maxX : maxY
+    setCorners({ ...corners, [key]: clamp(Number(value), max) })
+    if (status.kind !== 'sending') setStatus({ kind: 'idle' })
+  }
+
+  async function fill() {
+    setConfirming(false)
+    setStatus({ kind: 'sending' })
+    try {
+      await fillRegion({ ...corners, color })
+      setStatus({ kind: 'done', message: `Filled ${width}×${height} region.` })
+    } catch (err) {
+      setStatus({ kind: 'error', message: errorMessage(err, 'Fill failed.') })
+    }
+  }
+
+  return (
+    <form
+      className="admin-section admin-danger-tool"
+      onSubmit={(e) => {
+        e.preventDefault()
+        setConfirming(true)
+      }}
+    >
+      <h3>Fill region</h3>
+
+      <div className="admin-corners">
+        {(['x1', 'y1', 'x2', 'y2'] as const).map((key) => (
+          <label key={key}>
+            {key}
+            <input
+              type="number"
+              min={0}
+              max={key.startsWith('x') ? maxX : maxY}
+              value={corners[key]}
+              onChange={(e) => update(key, e.target.value)}
+              disabled={sending}
+              required
+            />
+          </label>
+        ))}
+      </div>
+
+      <button
+        type="button"
+        className="link-button"
+        onClick={() => setCorners({ x1: 0, y1: 0, x2: maxX, y2: maxY })}
+        disabled={sending}
+      >
+        Select whole canvas
+      </button>
+
+      <Palette selected={color} onSelect={setColor} />
+
+      <div className="admin-actions">
+        <span className="admin-size">
+          {width}×{height} = {pixels.toLocaleString()} px
+        </span>
+        <button type="submit" className="admin-confirm-danger" disabled={sending || !size}>
+          {sending ? 'Filling…' : 'Fill…'}
+        </button>
+      </div>
+
+      {status.kind === 'done' && (
+        <p className="login-message login-message--success" role="status">{status.message}</p>
+      )}
+      {status.kind === 'error' && (
+        <p className="login-message login-message--error" role="alert">{status.message}</p>
+      )}
+
+      {confirming && (
+        <ConfirmDialog
+          title={wholeCanvas ? 'Fill the whole canvas?' : 'Fill this region?'}
+          confirmLabel={`Fill ${pixels.toLocaleString()} px`}
+          typeToConfirm={pixels > LARGE_FILL_PIXELS ? 'FILL' : undefined}
+          onConfirm={fill}
+          onCancel={() => setConfirming(false)}
+        >
+          <p>
+            Paint ({corners.x1}, {corners.y1}) to ({corners.x2}, {corners.y2}), {width}×{height} ={' '}
+            <strong>{pixels.toLocaleString()} pixels</strong>, solid{' '}
+            <span className="admin-confirm-swatch" style={{ background: PALETTE[color] }} /> {PALETTE[color]}.
+          </p>
+          <p>
+            Everything in that area, including everyone else's pixels, is overwritten for everyone
+            right away. There is no undo: putting the art back means redrawing it.
+          </p>
+        </ConfirmDialog>
+      )}
+    </form>
   )
 }
 
@@ -328,21 +455,20 @@ function ResizeForm({ size }: { size: CanvasSize }) {
   const [width, setWidth] = useState(size.width)
   const [height, setHeight] = useState(size.height)
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
+  const [confirming, setConfirming] = useState(false)
   const sending = status.kind === 'sending'
   const unchanged = width === size.width && height === size.height
   const crops = width < size.width || height < size.height
+  // Art is anchored top-left, so only the overlap of old and new survives.
+  const lostPixels = size.width * size.height - Math.min(width, size.width) * Math.min(height, size.height)
 
   function update(set: (n: number) => void, value: string) {
     set(Math.max(1, clamp(Number(value), MAX_CANVAS_DIMENSION)))
     if (!sending) setStatus({ kind: 'idle' })
   }
 
-  async function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
-    e.preventDefault()
-    if (crops && !window.confirm(
-      `Shrinking to ${width}×${height} permanently deletes everything outside it. Continue?`,
-    )) return
-
+  async function resize() {
+    setConfirming(false)
     setStatus({ kind: 'sending' })
     try {
       await resizeCanvas({ width, height })
@@ -354,8 +480,14 @@ function ResizeForm({ size }: { size: CanvasSize }) {
   }
 
   return (
-    <form className="admin-section admin-tile" onSubmit={handleSubmit}>
-      <h2>Resize canvas</h2>
+    <form
+      className="admin-section admin-danger-tool"
+      onSubmit={(e) => {
+        e.preventDefault()
+        setConfirming(true)
+      }}
+    >
+      <h3>Resize canvas</h3>
 
       <div className="admin-corners">
         <label>
@@ -374,8 +506,8 @@ function ResizeForm({ size }: { size: CanvasSize }) {
         <span className="admin-size">
           Now {size.width}×{size.height}.
         </span>
-        <button type="submit" disabled={sending || unchanged}>
-          {sending ? 'Resizing…' : 'Resize'}
+        <button type="submit" className="admin-confirm-danger" disabled={sending || unchanged}>
+          {sending ? 'Resizing…' : 'Resize…'}
         </button>
       </div>
 
@@ -384,6 +516,30 @@ function ResizeForm({ size }: { size: CanvasSize }) {
       )}
       {status.kind === 'error' && (
         <p className="login-message login-message--error" role="alert">{status.message}</p>
+      )}
+
+      {confirming && (
+        <ConfirmDialog
+          title={crops ? 'Shrink the canvas?' : 'Grow the canvas?'}
+          confirmLabel={`Resize to ${width}×${height}`}
+          typeToConfirm={crops ? 'RESIZE' : undefined}
+          onConfirm={resize}
+          onCancel={() => setConfirming(false)}
+        >
+          <p>
+            Change the canvas from {size.width}×{size.height} to{' '}
+            <strong>{width}×{height}</strong> for everyone. Art stays anchored to the top-left
+            corner, and every open page reloads the canvas.
+          </p>
+          {crops ? (
+            <p>
+              <strong>{lostPixels.toLocaleString()} pixels</strong> outside the new size are
+              permanently deleted. Growing the canvas again later won't bring them back.
+            </p>
+          ) : (
+            <p>The new area starts blank (white).</p>
+          )}
+        </ConfirmDialog>
       )}
     </form>
   )

@@ -263,7 +263,7 @@ h1 {
   position: relative;
 }
 
-.admin-console button[type='submit'] {
+.admin-console button[type='submit']:not(.admin-confirm-danger) {
   font: inherit;
   padding: 0.35rem 0.6rem;
 }
@@ -344,6 +344,135 @@ h1 {
   flex-direction: column;
   align-items: flex-start;
   gap: 0.75rem;
+}
+
+/* Danger zone: canvas-wide actions that can't be undone. */
+.admin-danger {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  border-color: #fca5a5;
+  background: #fff;
+  box-shadow: inset 4px 0 0 #dc2626;
+}
+
+.admin-danger h2 {
+  color: #b91c1c;
+}
+
+.admin-danger-note {
+  margin: 0;
+  font-size: 0.875rem;
+  color: #7f1d1d;
+}
+
+.admin-danger-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+  gap: 1rem;
+}
+
+.admin-danger-tool {
+  min-width: 0;
+  padding: 0.85rem;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  background: #fef2f2;
+}
+
+.admin-danger-tool h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+button.admin-confirm-danger {
+  font: inherit;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid #b91c1c;
+  border-radius: 5px;
+  background: #dc2626;
+  color: #fff;
+  cursor: pointer;
+}
+
+button.admin-confirm-danger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.admin-confirm-backdrop {
+  position: fixed;
+  z-index: 110;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgb(0 0 0 / 45%);
+}
+
+.admin-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: min(30rem, 100%);
+  padding: 1.25rem;
+  border-top: 4px solid #dc2626;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 20px 60px rgb(0 0 0 / 30%);
+}
+
+.admin-confirm h2 {
+  margin: 0;
+  font-size: 1.1rem;
+  color: #b91c1c;
+}
+
+.admin-confirm-body p {
+  margin: 0 0 0.6rem;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.admin-confirm-body p:last-child {
+  margin-bottom: 0;
+}
+
+.admin-confirm-swatch {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  vertical-align: -0.1em;
+  border: 1px solid #a1a1aa;
+  border-radius: 2px;
+}
+
+.admin-confirm-type {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.875rem;
+  color: #52525b;
+}
+
+.admin-confirm-type input {
+  font: inherit;
+  padding: 0.4rem 0.5rem;
+}
+
+.admin-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.admin-confirm-actions button[type='button'] {
+  font: inherit;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid #d4d4d8;
+  border-radius: 5px;
+  background: #fff;
+  cursor: pointer;
 }
 
 .admin-tile .online-list {
