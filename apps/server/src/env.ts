@@ -18,6 +18,12 @@ const Env = z.object({
   /** Supabase Postgres, transaction pooler URI (Connect → Transaction pooler, port 6543). Server only. */
   DATABASE_URL: z.string().url(),
   NODE_ENV: z.string().default('development'),
+  /**
+   * How many reverse proxies sit in front of the server (0 = none). Set it in production
+   * behind a proxy (Fly, Railway, nginx...), or every request looks like it came from the
+   * proxy's IP and shared-network checks are useless.
+   */
+  TRUST_PROXY: z.coerce.number().int().min(0).default(0),
   /** Supabase user id of the site owner, who gets the owner badge in chat. Optional. */
   OWNER_USER_ID: z.string().uuid().optional().or(z.literal('').transform(() => undefined)),
 })

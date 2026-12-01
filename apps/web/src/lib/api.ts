@@ -19,6 +19,7 @@ import type {
   PlacePixelResponse,
   RegionBody,
   RegionResponse,
+  SuspiciousResponse,
 } from '@utplace/shared'
 
 /** Thin typed wrappers around the server's HTTP API. All calls are same-origin (Vite proxies them). */
@@ -127,6 +128,11 @@ export async function getPublicOnline(): Promise<PublicOnlineResponse> {
 /** Admin only: who's connected right now. */
 export async function getOnline(): Promise<OnlineResponse> {
   return json(await fetch('/api/admin/online'))
+}
+
+/** Admin only: accounts with bot-like timing or sharing a network, over the last `days`. */
+export async function getSuspicious(days: number): Promise<SuspiciousResponse> {
+  return json(await fetch(`/api/admin/suspicious?days=${days}`))
 }
 
 /** Mods and admins: remove a chat message for everyone. */

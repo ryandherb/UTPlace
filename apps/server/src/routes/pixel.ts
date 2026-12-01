@@ -5,6 +5,7 @@ import { publishPixel } from '../ws'
 import { getSessionUser } from '../auth'
 import { tryConsume } from '../cooldown'
 import { isBanned, recordPixel } from '../db'
+import { recordSighting } from '../abuse'
 
 /** POST /api/pixel { x, y, color }: place one pixel. */
 export async function pixelRoutes(app: FastifyInstance) {
@@ -26,6 +27,8 @@ export async function pixelRoutes(app: FastifyInstance) {
     if (await isBanned(user.id)) {
       return reply.code(403).send({ error: 'Your account is banned from placing pixels.' })
     }
+
+    void recordSighting(user.id, req);
 
     const cd = await tryConsume(user.id);
 

@@ -94,6 +94,16 @@ export const ExchangeBody = z.object({
 })
 export type ExchangeBody = z.infer<typeof ExchangeBody>
 
+/**
+ * True if the address has a "+tag" (`eid+anything@…`). University mail delivers those to
+ * the same inbox as `eid@…`, so allowing them would give one person unlimited accounts.
+ */
+export function isPlusAddressed(email: string): boolean {
+  return email.split('@')[0]!.includes('+')
+}
+
+export const PLUS_ADDRESS_ERROR = 'Use your plain college email, without a "+" tag.'
+
 /** Moderation role, lowest to highest. Stored in `profiles.role`. */
 export const ROLES = ['user', 'mod', 'admin'] as const
 export const Role = z.enum(ROLES)
@@ -261,6 +271,50 @@ export const PublicOnlineResponse = z.object({
   names: z.array(z.string()),
 })
 export type PublicOnlineResponse = z.infer<typeof PublicOnlineResponse>
+
+export const SuspectAccount = z.object({
+  userId: z.string(),
+  email: z.string().nullable(),
+  displayName: z.string().nullable(),
+  banned: z.boolean(),
+})
+export type SuspectAccount = z.infer<typeof SuspectAccount>
+
+/** An account whose placement timing looks scripted. */
+export const TimingSuspect = SuspectAccount.extend({
+  placements: z.number(),
+  /** Longest run of placements in a row, each within a few seconds of the cooldown ending. */
+  longestStreak: z.number(),
+  /** Most distinct clock hours (campus time) with a placement, on any one day. */
+  maxHoursInDay: z.number(),
+  lastPlacedAt: z.string(),
+})
+export type TimingSuspect = z.infer<typeof TimingSuspect>
+
+/** Several accounts seen on the same IP address. */
+export const SharedNetwork = z.object({
+  ip: z.string(),
+  /** At least two of the accounts also had the exact same browser (user agent). */
+  sameBrowser: z.boolean(),
+  lastSeen: z.string(),
+  accounts: z.array(SuspectAccount),
+})
+export type SharedNetwork = z.infer<typeof SharedNetwork>
+
+export const SUSPICIOUS_DEFAULT_DAYS = 7
+
+export const SuspiciousQuery = z.object({
+  /** How far back to look. */
+  days: z.coerce.number().int().min(1).max(90).default(SUSPICIOUS_DEFAULT_DAYS),
+})
+
+/** GET /api/admin/suspicious: leads for a human to review, never proof on their own. */
+export const SuspiciousResponse = z.object({
+  days: z.number(),
+  timing: z.array(TimingSuspect),
+  sharedNetworks: z.array(SharedNetwork),
+})
+export type SuspiciousResponse = z.infer<typeof SuspiciousResponse>
 
 /**
  * What other users see. Every profile gets a random name when it's created (see

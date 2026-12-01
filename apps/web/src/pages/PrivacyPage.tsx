@@ -36,6 +36,12 @@ export function PrivacyPage() {
           which include your IP address, the page or action requested, and the time. We use these
           logs to keep the site running and to investigate abuse.
         </li>
+        <li>
+          <strong>Sign-in network and browser.</strong> When you use UTPlace while signed in, we
+          store the IP address and browser type (user agent) you used, with your account and the
+          time. Moderators use this only to look into botting and alternate accounts, which the
+          Terms prohibit.
+        </li>
       </ul>
 
       <h3>How we use it</h3>
@@ -60,6 +66,7 @@ export function PrivacyPage() {
         <li>
           <strong>Moderators:</strong> who placed a given pixel (by email address or display name)
           and when, so they can find and undo vandalism, and who sent a chat message in the past hour.
+          Admins can also see the IP addresses and browser types stored with accounts.
         </li>
       </ul>
       <p>Your email address is never shown to other users.</p>
@@ -85,6 +92,7 @@ export function PrivacyPage() {
         <li>Account information and pixel history: for as long as your account exists.</li>
         <li>Sessions: 30 days, or until you sign out.</li>
         <li>Chat message authors: one hour. Chat messages themselves are never stored.</li>
+        <li>IP addresses and browser types stored with your account: 90 days after we last saw them.</li>
         <li>Server logs: kept only as long as we need them to run the site and look into problems.</li>
       </ul>
 

@@ -4,9 +4,12 @@ import {
   ANNOUNCEMENT_TTL_SECONDS,
   MAX_CANVAS_DIMENSION,
   type CanvasSize,
+  SUSPICIOUS_DEFAULT_DAYS,
   type OnlineResponse,
+  type SuspectAccount,
+  type SuspiciousResponse,
 } from '@utplace/shared'
-import { announce, clearAnnouncement, fillRegion, getOnline, resizeCanvas } from '../lib/api.ts'
+import { announce, clearAnnouncement, fillRegion, getOnline, getSuspicious, resizeCanvas } from '../lib/api.ts'
 import { Palette } from './Palette.tsx'
 import { HeaderButton } from './HeaderButton.tsx'
 
@@ -55,6 +58,15 @@ export default function AdminPanel({ size }: { size: CanvasSize | null }) {
   const height = Math.abs(corners.y2 - corners.y1) + 1
   const sending = status.kind === 'sending'
 
+  useEffect(() => {
+    if (!open) return
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [open])
+
   function update(key: keyof Corners, value: string) {
     const max = key.startsWith('x') ? maxX : maxY
     setCorners({ ...corners, [key]: clamp(Number(value), max) })
@@ -77,62 +89,77 @@ export default function AdminPanel({ size }: { size: CanvasSize | null }) {
 
   return (
     <div className="admin">
-      <HeaderButton aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        Admin {open ? '▴' : '▾'}
+      <HeaderButton aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        Admin
       </HeaderButton>
 
       {open && (
-        <div className="admin-panel">
-          <form className="admin-section" onSubmit={handleSubmit}>
-            <h2>Fill region</h2>
-
-            <div className="admin-corners">
-              {(['x1', 'y1', 'x2', 'y2'] as const).map((key) => (
-                <label key={key}>
-                  {key}
-                  <input
-                    type="number"
-                    min={0}
-                    max={key.startsWith('x') ? maxX : maxY}
-                    value={corners[key]}
-                    onChange={(e) => update(key, e.target.value)}
-                    disabled={sending}
-                    required
-                  />
-                </label>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              className="link-button"
-              onClick={() => setCorners({ x1: 0, y1: 0, x2: maxX, y2: maxY })}
-              disabled={sending}
-            >
-              Select whole canvas
-            </button>
-
-            <Palette selected={color} onSelect={setColor} />
-
-            <div className="admin-actions">
-              <span className="admin-size">
-                {width}×{height} = {(width * height).toLocaleString()} px
-              </span>
-              <button type="submit" disabled={sending}>
-                {sending ? 'Filling…' : 'Fill'}
+        <div
+          className="admin-backdrop"
+          role="presentation"
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setOpen(false) }}
+        >
+          <section className="admin-console" role="dialog" aria-modal="true" aria-labelledby="admin-title">
+            <header className="admin-console-header">
+              <h2 id="admin-title">Admin console</h2>
+              <button type="button" className="admin-close" onClick={() => setOpen(false)} aria-label="Close admin console">
+                ×
               </button>
-            </div>
+            </header>
+            <div className="admin-grid">
+              <form className="admin-section admin-tile" onSubmit={handleSubmit}>
+                <h2>Fill region</h2>
 
-            {status.kind === 'done' && (
-              <p className="login-message login-message--success" role="status">{status.message}</p>
-            )}
-            {status.kind === 'error' && (
-              <p className="login-message login-message--error" role="alert">{status.message}</p>
-            )}
-          </form>
-          <OnlineList />
-          {size && <ResizeForm key={`${size.width}x${size.height}`} size={size} />}
-          <AnnounceForm />
+                <div className="admin-corners">
+                  {(['x1', 'y1', 'x2', 'y2'] as const).map((key) => (
+                    <label key={key}>
+                      {key}
+                      <input
+                        type="number"
+                        min={0}
+                        max={key.startsWith('x') ? maxX : maxY}
+                        value={corners[key]}
+                        onChange={(e) => update(key, e.target.value)}
+                        disabled={sending}
+                        required
+                      />
+                    </label>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => setCorners({ x1: 0, y1: 0, x2: maxX, y2: maxY })}
+                  disabled={sending}
+                >
+                  Select whole canvas
+                </button>
+
+                <Palette selected={color} onSelect={setColor} />
+
+                <div className="admin-actions">
+                  <span className="admin-size">
+                    {width}×{height} = {(width * height).toLocaleString()} px
+                  </span>
+                  <button type="submit" disabled={sending}>
+                    {sending ? 'Filling…' : 'Fill'}
+                  </button>
+                </div>
+
+                {status.kind === 'done' && (
+                  <p className="login-message login-message--success" role="status">{status.message}</p>
+                )}
+                {status.kind === 'error' && (
+                  <p className="login-message login-message--error" role="alert">{status.message}</p>
+                )}
+              </form>
+              <OnlineList />
+              {size && <ResizeForm key={`${size.width}x${size.height}`} size={size} />}
+              <AnnounceForm />
+              <SuspiciousList />
+            </div>
+          </section>
         </div>
       )}
     </div>
@@ -167,7 +194,7 @@ function OnlineList() {
   }, [])
 
   return (
-    <section className="admin-section">
+    <section className="admin-section admin-tile">
       <h2>Online now</h2>
       {error && <p className="login-message login-message--error" role="alert">{error}</p>}
       {!data && !error && <span className="admin-size">Loading…</span>}
@@ -188,6 +215,109 @@ function OnlineList() {
             </ul>
           )}
         </>
+      )}
+    </section>
+  )
+}
+
+function AccountLabel({ account }: { account: SuspectAccount }) {
+  return (
+    <>
+      <span className="online-name">{account.displayName ?? account.email ?? account.userId}</span>
+      {account.displayName && account.email && <span className="online-email">{account.email}</span>}
+      {account.banned && <span className="suspect-tag">banned</span>}
+    </>
+  )
+}
+
+/**
+ * Leads for the botting and alternate-account rules. Loaded on demand, since the timing
+ * check scans a week of pixel history. Nothing here is proof: check before banning.
+ */
+function SuspiciousList() {
+  const [days, setDays] = useState(SUSPICIOUS_DEFAULT_DAYS)
+  const [data, setData] = useState<SuspiciousResponse | null>(null)
+  const [status, setStatus] = useState<Status>({ kind: 'idle' })
+  const loading = status.kind === 'sending'
+
+  async function load() {
+    setStatus({ kind: 'sending' })
+    try {
+      setData(await getSuspicious(days))
+      setStatus({ kind: 'idle' })
+    } catch (err) {
+      setStatus({ kind: 'error', message: errorMessage(err, 'Could not load suspicious accounts.') })
+    }
+  }
+
+  return (
+    <section className="admin-section admin-tile admin-tile--wide">
+      <h2>Suspicious accounts</h2>
+      <div className="admin-actions">
+        <label className="admin-size">
+          Last{' '}
+          <input type="number" className="suspect-days" min={1} max={90} value={days}
+            onChange={(e) => setDays(Math.min(90, Math.max(1, clamp(Number(e.target.value), 90))))}
+            disabled={loading} />{' '}
+          days
+        </label>
+        <button type="button" onClick={load} disabled={loading}>
+          {loading ? 'Checking…' : data ? 'Refresh' : 'Check'}
+        </button>
+      </div>
+      {status.kind === 'error' && (
+        <p className="login-message login-message--error" role="alert">{status.message}</p>
+      )}
+
+      {data && (
+        <div className="suspect-columns">
+          <div className="suspect-column">
+            <h3 className="suspect-heading">Bot-like timing</h3>
+            <span className="admin-size">
+              Long runs placed right as the cooldown ends, or placing through most of a day.
+            </span>
+            {data.timing.length === 0 ? (
+              <span className="admin-size">None found.</span>
+            ) : (
+              <ul className="online-list">
+                {data.timing.map((t) => (
+                  <li key={t.userId}>
+                    <AccountLabel account={t} />
+                    <span className="online-tabs">
+                      {t.longestStreak} in a row · {t.maxHoursInDay}h in a day · {t.placements} px
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="suspect-column">
+            <h3 className="suspect-heading">Shared networks</h3>
+            <span className="admin-size">
+              Accounts seen on the same IP. Busy IPs (campus Wi-Fi) are left out. "Same browser"
+              means two accounts also had an identical user agent there.
+            </span>
+            {data.sharedNetworks.length === 0 ? (
+              <span className="admin-size">None found.</span>
+            ) : (
+              <ul className="online-list">
+                {data.sharedNetworks.map((n) => (
+                  <li key={n.ip} className="suspect-network">
+                    <span className="online-name">{n.ip}</span>
+                    {n.sameBrowser && <span className="suspect-tag">same browser</span>}
+                    <span className="online-tabs">{new Date(n.lastSeen).toLocaleString()}</span>
+                    <ul className="suspect-accounts">
+                      {n.accounts.map((a) => (
+                        <li key={a.userId}><AccountLabel account={a} /></li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
       )}
     </section>
   )
@@ -224,7 +354,7 @@ function ResizeForm({ size }: { size: CanvasSize }) {
   }
 
   return (
-    <form className="admin-section" onSubmit={handleSubmit}>
+    <form className="admin-section admin-tile" onSubmit={handleSubmit}>
       <h2>Resize canvas</h2>
 
       <div className="admin-corners">
@@ -289,7 +419,7 @@ function AnnounceForm() {
   }
 
   return (
-    <form className="admin-section" onSubmit={handleSubmit}>
+    <form className="admin-section admin-tile" onSubmit={handleSubmit}>
       <h2>Broadcast message</h2>
 
       <textarea

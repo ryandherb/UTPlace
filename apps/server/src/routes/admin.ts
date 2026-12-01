@@ -1,4 +1,5 @@
-import { AnnounceBody, PixelInfoQuery, RegionBody, ResizeBody, type OnlineResponse, type PixelInfoResponse } from "@utplace/shared";
+import { AnnounceBody, PixelInfoQuery, RegionBody, ResizeBody, SuspiciousQuery, type OnlineResponse, type PixelInfoResponse, type SuspiciousResponse } from "@utplace/shared";
+import { getSuspicious } from "../abuse";
 import type { FastifyInstance } from "fastify";
 import { requireRole } from "../auth";
 import { resize, setRegion } from "../canvas";
@@ -67,6 +68,15 @@ export async function adminRoutes(app: FastifyInstance) {
             users,
         } satisfies OnlineResponse
     });
+
+    /** Leads for botting and alternate accounts, for an admin to review (nothing is automatic). */
+    app.get('/api/admin/suspicious', async (req, reply) => {
+        const parsed = SuspiciousQuery.safeParse(req.query)
+        if (!parsed.success) {
+            return reply.code(400).send({ error: 'Invalid query', issues: parsed.error.issues })
+        }
+        return (await getSuspicious(parsed.data.days)) satisfies SuspiciousResponse
+    })
 
     app.post('/api/admin/announce', async (req, reply) => {
         const parsed = AnnounceBody.safeParse(req.body)

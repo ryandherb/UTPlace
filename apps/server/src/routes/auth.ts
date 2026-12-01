@@ -1,10 +1,11 @@
 import type { FastifyInstance } from 'fastify'
-import { DisplayNameBody, ExchangeBody, MeResponse, type DisplayNameResponse } from '@utplace/shared'
+import { DisplayNameBody, ExchangeBody, isPlusAddressed, MeResponse, PLUS_ADDRESS_ERROR, type DisplayNameResponse } from '@utplace/shared'
 import { createSession, destroySession, getSessionUser, isAllowedEmail, SESSION_COOKIE, SESSION_TTL_SECONDS } from '../auth'
 import { isProd } from '../env'
 import { getNextPlaceAt } from '../cooldown'
 import { supabase } from '../supabase'
 import { Profanity } from '@2toad/profanity'
+import { recordSighting } from '../abuse'
 import { assignRandomDisplayName, getProfiles, isBanned, setDisplayName, upsertProfile } from '../db'
 
 const profanity = new Profanity({ wholeWord: false })
@@ -38,6 +39,9 @@ export async function authRoutes(app: FastifyInstance) {
     if (!isAllowedEmail(user.email)) {
       return reply.code(403).send({ error: 'Use your college email.' })
     }
+    if (isPlusAddressed(user.email)) {
+      return reply.code(403).send({ error: PLUS_ADDRESS_ERROR })
+    }
 
     const email = user.email.toLowerCase()
     const profile = await upsertProfile(user.id, email)
@@ -46,6 +50,7 @@ export async function authRoutes(app: FastifyInstance) {
     }
 
     const sessionId = await createSession({ id: user.id, email, role: profile.role })
+    void recordSighting(user.id, req)
 
     reply.setCookie(SESSION_COOKIE, sessionId, {
       path: '/', httpOnly: true, sameSite: 'lax', secure: isProd, signed: true,
@@ -58,6 +63,7 @@ export async function authRoutes(app: FastifyInstance) {
   app.get('/api/me', async (req, _reply) => {
     const session = await getSessionUser(req);
     if (!session) return { user: null, nextPlaceAt: 0 } satisfies MeResponse;
+    void recordSighting(session.id, req);
 
     // The display name can change after sign-in, so it's read fresh, not from the session.
     const [nextPlaceAt, profiles] = await Promise.all([

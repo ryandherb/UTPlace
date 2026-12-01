@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { exchange } from '../lib/api'
 import { supabase } from '../lib/supabase'
 import { Link } from 'react-router'
+import { isPlusAddressed, PLUS_ADDRESS_ERROR } from '@utplace/shared'
 
 /**
  * Email + password via Supabase. The email is confirmed once at sign-up; after that,
@@ -65,6 +66,8 @@ export function LoginForm({ onLoggedIn, notice }: LoginFormProps) {
         return
       }
       if (mode === 'signup') {
+        // The server refuses these anyway; stop here so no confirmation email goes out.
+        if (isPlusAddressed(email)) throw new Error(PLUS_ADDRESS_ERROR)
         const { error } = await supabase.auth.signUp({
           email,
           password,

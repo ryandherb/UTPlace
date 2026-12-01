@@ -35,4 +35,6 @@ export const keys = {
   chatRate: (userId: string) => `chat:rate:${userId}`,
   /** Who wrote a chat message, kept briefly so mods can mute by message. */
   chatMsgAuthor: (messageId: string) => `chat:msg:${messageId}`,
+  /** Present (with a TTL) after a (user, IP, browser) sighting is written; throttles the writes. */
+  sighting: (userId: string, digest: string) => `sighting:${userId}:${digest}`,
 } as const
