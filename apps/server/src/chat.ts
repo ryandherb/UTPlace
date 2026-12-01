@@ -6,11 +6,13 @@ import {
   CHAT_RATE_LIMIT_WINDOW_SECONDS,
   hasRole,
   publicName,
+  type ChatBadge,
   type Role,
   type ServerMessage,
 } from '@utplace/shared'
 import type { User } from './auth.ts'
-import { getAccess, getProfiles, isBanned } from './db.ts'
+import { getAccess, getProfiles } from './db.ts'
+import { env } from './env.ts'
 import { createPresenceSet } from './presence.ts'
 import { keys, redis } from './redis.ts'
 
@@ -60,6 +62,13 @@ function sendTo(socket: WebSocket, msg: ServerMessage) {
 
 async function publish(msg: ServerMessage) {
   await redis.publish(keys.chatChannel, JSON.stringify(msg))
+}
+
+/** The owner badge outranks any role; ordinary users get none. */
+function badgeFor(userId: string, role: Role): ChatBadge | undefined {
+  if (env.OWNER_USER_ID && userId === env.OWNER_USER_ID) return 'owner'
+  if (role === 'admin' || role === 'mod') return role
+  return undefined
 }
 
 async function nameOf(userId: string): Promise<string> {
@@ -128,8 +137,9 @@ export function sendChat(socket: WebSocket, text: string): Promise<void> {
     const { user, name } = entry
     if (!user || !name) return sendTo(socket, { type: 'chat-error', reason: 'not-logged-in' })
 
-    // Sessions last 30 days, so bans are checked on every send, like pixels.
-    if (await isBanned(user.id)) return sendTo(socket, { type: 'chat-error', reason: 'banned' })
+    // Sessions last 30 days, so bans (and the role behind the badge) are read on every send.
+    const access = await getAccess(user.id)
+    if (access?.banned) return sendTo(socket, { type: 'chat-error', reason: 'banned' })
 
     const muteMs = await redis.pttl(keys.chatMute(user.id))
     if (muteMs > 0) {
@@ -152,7 +162,8 @@ export function sendChat(socket: WebSocket, text: string): Promise<void> {
 
     const id = randomUUID()
     await redis.set(keys.chatMsgAuthor(id), user.id, 'EX', MESSAGE_AUTHOR_TTL_SECONDS)
-    await publish({ type: 'chat-message', id, name, text: profanity.censor(text), sentAt: Date.now() })
+    const badge = badgeFor(user.id, access?.role ?? 'user')
+    await publish({ type: 'chat-message', id, name, badge, text: profanity.censor(text), sentAt: Date.now() })
   })
 }
 

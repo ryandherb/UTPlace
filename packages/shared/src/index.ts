@@ -336,6 +336,14 @@ export type ChatMuteBody = z.infer<typeof ChatMuteBody>
 
 export const CHAT_ERROR_REASONS = ['not-logged-in', 'banned', 'muted', 'rate-limited', 'invalid'] as const
 
+/**
+ * Badge shown next to a name in chat. `owner` is the site owner (set by the server's
+ * OWNER_USER_ID); the others follow the author's role. Ordinary users get none.
+ */
+export const CHAT_BADGES = ['owner', 'admin', 'mod'] as const
+export const ChatBadge = z.enum(CHAT_BADGES)
+export type ChatBadge = z.infer<typeof ChatBadge>
+
 // ---------------------------------------------------------------------------
 // WebSocket messages (client -> server)
 // ---------------------------------------------------------------------------
@@ -398,6 +406,8 @@ export const ServerMessage = z.discriminatedUnion('type', [
     type: z.literal('chat-message'),
     id: z.string(),
     name: z.string(),
+    /** Absent for ordinary users. */
+    badge: ChatBadge.optional(),
     text: z.string(),
     /** Unix ms. */
     sentAt: z.number(),

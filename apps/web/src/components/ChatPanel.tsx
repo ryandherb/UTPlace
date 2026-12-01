@@ -1,5 +1,5 @@
 import { type FormEvent, useLayoutEffect, useRef, useState } from 'react'
-import { CHAT_MESSAGE_MAX_LENGTH } from '@utplace/shared'
+import { CHAT_MESSAGE_MAX_LENGTH, type ChatBadge } from '@utplace/shared'
 import { deleteChatMessage, muteChatAuthor } from '../lib/api.ts'
 import type { ChatLine, ChatState } from '../lib/chat.ts'
 
@@ -8,6 +8,12 @@ const MUTE_OPTIONS = [
   { label: '1h', minutes: 60 },
   { label: '24h', minutes: 24 * 60 },
 ]
+
+const BADGES: Record<ChatBadge, { label: string; title: string }> = {
+  owner: { label: 'Owner', title: 'Site owner' },
+  admin: { label: 'Admin', title: 'Administrator' },
+  mod: { label: 'Mod', title: 'Moderator' },
+}
 
 function clock(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -92,6 +98,13 @@ export function ChatPanel({ state, canSend, isMod, onSend, onClearError, onClose
     return (
       <li key={line.id} className="chat-line">
         <time className="chat-time">[{clock(line.at)}]</time>{' '}
+        {line.badge && (
+          <>
+            <span className={`chat-badge chat-badge--${line.badge}`} title={BADGES[line.badge].title}>
+              {BADGES[line.badge].label}
+            </span>{' '}
+          </>
+        )}
         <span className="chat-name">&lt;{line.name}&gt;</span> <span className="chat-text">{line.text}</span>
         {isMod && (
           <span className="chat-mod">

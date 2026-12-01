@@ -1,10 +1,10 @@
-import type { ServerMessage } from '@utplace/shared'
+import type { ChatBadge, ServerMessage } from '@utplace/shared'
 
 /** Lines kept in memory; older ones scroll away for good, like a terminal. */
 const MAX_LINES = 200
 
 export type ChatLine =
-  | { kind: 'message'; id: string; name: string; text: string; at: number }
+  | { kind: 'message'; id: string; name: string; badge?: ChatBadge; text: string; at: number }
   | { kind: 'notice'; id: string; text: string; at: number }
 
 type ChatErrorMessage = Extract<ServerMessage, { type: 'chat-error' }>
@@ -83,7 +83,14 @@ function applyServer(state: ChatState, msg: ChatServerMessage): ChatState {
     case 'chat-message':
       return {
         ...state,
-        lines: append(state.lines, { kind: 'message', id: msg.id, name: msg.name, text: msg.text, at: msg.sentAt }),
+        lines: append(state.lines, {
+          kind: 'message',
+          id: msg.id,
+          name: msg.name,
+          badge: msg.badge,
+          text: msg.text,
+          at: msg.sentAt,
+        }),
       }
     case 'chat-join':
       return {

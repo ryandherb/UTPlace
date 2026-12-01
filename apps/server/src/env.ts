@@ -18,6 +18,8 @@ const Env = z.object({
   /** Supabase Postgres, transaction pooler URI (Connect → Transaction pooler, port 6543). Server only. */
   DATABASE_URL: z.string().url(),
   NODE_ENV: z.string().default('development'),
+  /** Supabase user id of the site owner, who gets the owner badge in chat. Optional. */
+  OWNER_USER_ID: z.string().uuid().optional().or(z.literal('').transform(() => undefined)),
 })
 
 export const env = Env.parse(process.env)
