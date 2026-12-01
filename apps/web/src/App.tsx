@@ -18,6 +18,7 @@ import { ChatPanel } from './components/ChatPanel.tsx'
 import { chatReducer, initialChatState, isChatMessage } from './lib/chat.ts'
 import { HistoryExport } from './components/HistoryExport.tsx'
 import { HeaderButton } from './components/HeaderButton.tsx'
+import { Link } from 'react-router'
 
 type ApiError = Error & { status?: number; body?: { nextPlaceAt?: number } }
 
@@ -252,6 +253,12 @@ function App() {
       <footer>
         <Palette selected={color} onSelect={setColor} />
         <CooldownTimer nextPlaceAt={nextPlaceAt} />
+        {/* New tab, so reading them doesn't drop the canvas, socket and chat. */}
+        <nav className="footer-legal" aria-label="Legal">
+          <Link to="/privacy" target="_blank" rel="noopener">Privacy</Link>
+          <Link to="/terms" target="_blank" rel="noopener">Terms</Link>
+          <a href='https://ryandherber.dev'>Created by Ryan Herber</a>
+        </nav>
       </footer>
     </div>
   )

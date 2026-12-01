@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { exchange } from '../lib/api'
 import { supabase } from '../lib/supabase'
+import { Link } from 'react-router'
 
 /**
  * Email + password via Supabase. The email is confirmed once at sign-up; after that,
@@ -150,6 +151,13 @@ export function LoginForm({ onLoggedIn, notice }: LoginFormProps) {
           </button>
         )}
       </span>
+      {mode === 'signup' && (
+        <p className="login-legal">
+          By creating an account you agree to the{' '}
+          <Link to="/terms" target="_blank" rel="noopener">Terms of Service</Link> and{' '}
+          <Link to="/privacy" target="_blank" rel="noopener">Privacy Policy</Link>.
+        </p>
+      )}
       {status.kind === 'error' && (
         <p className="login-message login-message--error" role="alert">
           {status.message}
