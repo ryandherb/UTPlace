@@ -118,12 +118,49 @@ export const RegionResponse = z.object({
 });
 export type RegionResponse = z.infer<typeof RegionResponse>
 
+export const DISPLAY_NAME_MIN_LENGTH = 3
+export const DISPLAY_NAME_MAX_LENGTH = 20
+/** Letters (any script), digits, spaces, and _ - . */
+const DISPLAY_NAME_PATTERN = /^[\p{L}\p{N}_.\- ]+$/u
+/** Names nobody may take, compared case-insensitively. */
+export const RESERVED_DISPLAY_NAMES = ['admin', 'administrator', 'mod', 'moderator', 'utplace', 'system', 'unknown user']
+
+/**
+ * PUT /api/me/display-name. Spaces are trimmed and collapsed; an empty string clears
+ * the name, so the user shows up as their email username again.
+ */
+export const DisplayNameBody = z.object({
+  displayName: z
+    .string()
+    .transform((s) => s.trim().replace(/\s+/g, ' '))
+    .pipe(
+      z.union([
+        z.literal(''),
+        z
+          .string()
+          .min(DISPLAY_NAME_MIN_LENGTH, `Use at least ${DISPLAY_NAME_MIN_LENGTH} characters.`)
+          .max(DISPLAY_NAME_MAX_LENGTH, `Use at most ${DISPLAY_NAME_MAX_LENGTH} characters.`)
+          .regex(DISPLAY_NAME_PATTERN, 'Use only letters, numbers, spaces, and _ - .')
+          .refine((s) => !RESERVED_DISPLAY_NAMES.includes(s.toLowerCase()), 'That name is reserved.'),
+      ]),
+    ),
+})
+export type DisplayNameBody = z.input<typeof DisplayNameBody>
+
+export const DisplayNameResponse = z.object({
+  /** Null when cleared. */
+  displayName: z.string().nullable(),
+})
+export type DisplayNameResponse = z.infer<typeof DisplayNameResponse>
+
 export const MeResponse = z.object({
   user: z
     .object({
       id: z.string(),
       email: z.string(),
       role: Role,
+      /** Null if never set; others then see the email username (see publicName). */
+      displayName: z.string().nullable(),
     })
     .nullable(),
   /** Unix ms timestamp; 0 if the user can place now. */
@@ -183,6 +220,48 @@ export const ResizeBody = z.object({
 })
 export type ResizeBody = z.infer<typeof ResizeBody>
 
+export const OnlineUser = z.object({
+  userId: z.string(),
+  /** Null if the profile row is missing. */
+  email: z.string().nullable(),
+  displayName: z.string().nullable(),
+  /** Open tabs/sockets for this user. */
+  connections: z.number(),
+})
+export type OnlineUser = z.infer<typeof OnlineUser>
+
+/** GET /api/admin/online: who's connected right now, across all server instances. */
+export const OnlineResponse = z.object({
+  /** Same number everyone sees in the header: distinct logged-in users + logged-out sockets. */
+  online: z.number(),
+  /** All open sockets (one person with 3 tabs = 3). */
+  connections: z.number(),
+  /** Logged-out sockets. */
+  anonymous: z.number(),
+  /** Logged-in users, sorted by email. */
+  users: z.array(OnlineUser),
+})
+export type OnlineResponse = z.infer<typeof OnlineResponse>
+
+/**
+ * GET /api/online: the public "who's online" list, open to anyone (even logged out).
+ * Carries no emails or ids: each name is the display name, or the email's username
+ * (the part before the @) if none is set.
+ */
+export const PublicOnlineResponse = z.object({
+  online: z.number(),
+  /** Logged-out viewers. */
+  anonymous: z.number(),
+  /** Logged-in people's public names, sorted. */
+  names: z.array(z.string()),
+})
+export type PublicOnlineResponse = z.infer<typeof PublicOnlineResponse>
+
+/** Display name, else the email's username; what other users see. */
+export function publicName(displayName: string | null, email: string | null): string {
+  return displayName?.trim() || email?.split('@')[0] || 'unknown user'
+}
+
 // ---------------------------------------------------------------------------
 // WebSocket messages (server -> client)
 // ---------------------------------------------------------------------------
@@ -196,7 +275,12 @@ export const ServerMessage = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('hello'),
-    /** Number of currently connected clients. */
+    /** People online right now (see OnlineResponse.online). */
+    online: z.number(),
+  }),
+  z.object({
+    /** The online count changed. Sent at most every couple of seconds. */
+    type: z.literal('online'),
     online: z.number(),
   }),
   z.object({

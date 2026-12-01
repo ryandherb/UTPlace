@@ -21,6 +21,8 @@ export const keys = {
   session: (sessionId: string) => `session:${sessionId}`,
   /** Pub/sub channel that carries pixel updates between server instances. */
   pixelChannel: 'pixels',
+  /** Sorted set of open WebSocket connections, scored by last heartbeat (see presence.ts). */
+  presence: 'presence',
   /** The current admin announcement (JSON ServerMessage), set with a TTL. */
   announcement: 'announcement',
 } as const

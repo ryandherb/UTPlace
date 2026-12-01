@@ -10,6 +10,8 @@ import { type CanvasData, exchange, getCanvas, getMe, logout, placePixel } from 
 import { clearAuthHash, supabase, urlAuthError, urlAuthType } from './lib/supabase.ts'
 import AdminPanel from './components/AdminPanel.tsx'
 import { AnnouncementBanner } from './components/AnnouncementBanner.tsx'
+import { OnlineButton } from './components/OnlineButton.tsx'
+import { DisplayNameEditor } from './components/DisplayNameEditor.tsx'
 import { type Announcement, isDismissed } from './lib/announcement.ts'
 
 type ApiError = Error & { status?: number; body?: { nextPlaceAt?: number } }
@@ -20,11 +22,15 @@ function App() {
   const [nextPlaceAt, setNextPlaceAt] = useState(0)
   const [showLoginForm, setShowLoginForm] = useState<boolean>(false)
   const [userEmail, setUserEmail] = useState<string | null>(null)
+  const [displayName, setDisplayName] = useState<string | null>(null)
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
   const [settingPassword, setSettingPassword] = useState(false)
   const [authNotice, setAuthNotice] = useState<string | null>(urlAuthError)
   const [announcement, setAnnouncement] = useState<Announcement | null>(null);
   const [hover, setHover] = useState<HoverPixel | null>(null)
+  const [online, setOnline] = useState<number | null>(null)
+  // The socket waits for the first /api/me so it connects once, as the right user.
+  const [authReady, setAuthReady] = useState(false)
 
   const canvasRef = useRef<CanvasHandle>(null)
 
@@ -32,12 +38,15 @@ function App() {
     try {
       const me = await getMe()
       setUserEmail(me.user?.email ?? null)
+      setDisplayName(me.user?.displayName ?? null)
       setIsAdmin(me?.user?.role === 'admin')
       setShowLoginForm(!me.user)
       setNextPlaceAt(me.nextPlaceAt)
     } catch (err) {
       console.error('GET /api/me failed', err)
       setShowLoginForm(true)
+    } finally {
+      setAuthReady(true)
     }
   }
 
@@ -51,6 +60,7 @@ function App() {
   async function handleLogout() {
     await logout()
     setUserEmail(null)
+    setDisplayName(null)
     setIsAdmin(false)
     clearPixelInfo()
     setShowLoginForm(true)
@@ -83,8 +93,28 @@ function App() {
     getCanvas().then(setCanvas)
   }, [])
 
+  // The server reads who we are from the session cookie when the socket opens (for the
+  // admin "who's online" list), so open a fresh socket whenever we log in or out.
+  const socketIdentity = userEmail ?? ''
+  const hasOpenedSocket = useRef(false)
+
   useEffect(() => {
+    if (!authReady) return
+
+    /** Pixels sent while we had no socket were never delivered; reload the full canvas. */
+    function reloadCanvas(reason: string) {
+      clearPixelInfo()
+      getCanvas()
+        .then(setCanvas)
+        .catch((err) => console.error(`GET /api/canvas failed after ${reason}`, err))
+    }
+
     return connectSocket({
+      onOpen: () => {
+        // The first socket of the page load lines up with the initial canvas fetch.
+        if (hasOpenedSocket.current) reloadCanvas('switching account')
+        hasOpenedSocket.current = true
+      },
       onMessage: (msg) => {
         if (msg.type === 'pixel') {
           canvasRef.current?.paintPixel(msg.x, msg.y, msg.color)
@@ -97,6 +127,8 @@ function App() {
           setAnnouncement(isDismissed(next) ? null : next)
         } else if (msg.type === 'announcement-clear') {
           setAnnouncement(null)
+        } else if (msg.type === 'hello' || msg.type === 'online') {
+          setOnline(msg.online)
         } else if (msg.type === 'resize') {
           clearPixelInfo()
           setHover(null)
@@ -105,15 +137,9 @@ function App() {
             .catch((err) => console.error('GET /api/canvas failed after resize', err))
         }
       },
-      // Pixels placed while we were offline were never delivered; reload the full canvas.
-      onReconnect: () => {
-        clearPixelInfo()
-        getCanvas()
-          .then(setCanvas)
-          .catch((err) => console.error('GET /api/canvas failed after reconnect', err))
-      },
+      onReconnect: () => reloadCanvas('reconnect'),
     })
-  }, [])
+  }, [authReady, socketIdentity])
 
   async function handlePixelClick(x: number, y: number) {
     try {
@@ -134,7 +160,10 @@ function App() {
   return (
     <div className="app">
       <header>
-        <h1>UTPlace</h1>
+        <div className="brand">
+          <h1>UTPlace</h1>
+          {online !== null && <OnlineButton online={online} />}
+        </div>
         {isAdmin &&
           <AdminPanel size={canvas} />
         }
@@ -145,7 +174,8 @@ function App() {
         ) : (
           userEmail && (
             <div className="account">
-              <span>{userEmail} {isAdmin && " - Admin"}</span>
+              <DisplayNameEditor email={userEmail} displayName={displayName} onChange={setDisplayName} />
+              {isAdmin && <span className="role-badge">Admin</span>}
               <button type="button" className="link-button" onClick={handleLogout}>
                 Log out
               </button>

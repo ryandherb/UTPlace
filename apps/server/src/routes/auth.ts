@@ -1,10 +1,10 @@
 import type { FastifyInstance } from 'fastify'
-import { ExchangeBody, MeResponse } from '@utplace/shared'
+import { DisplayNameBody, ExchangeBody, MeResponse, type DisplayNameResponse } from '@utplace/shared'
 import { createSession, destroySession, getSessionUser, isAllowedEmail, SESSION_COOKIE, SESSION_TTL_SECONDS } from '../auth'
 import { isProd } from '../env'
 import { getNextPlaceAt } from '../cooldown'
 import { supabase } from '../supabase'
-import { upsertProfile } from '../db'
+import { getProfiles, isBanned, setDisplayName, upsertProfile } from '../db'
 
 /**
  * Email/password auth is handled by Supabase in the browser (sign up, confirm email,
@@ -12,6 +12,7 @@ import { upsertProfile } from '../db'
  * session cookie, so the rest of the app keeps using Redis sessions:
  *   1. POST /auth/exchange {accessToken} → verifies with Supabase, sets session cookie
  *   2. GET  /api/me                      → who am I + cooldown
+ *      PUT  /api/me/display-name         → change the name others see
  *   3. POST /auth/logout                 → clears session
  */
 export async function authRoutes(app: FastifyInstance) {
@@ -52,10 +53,40 @@ export async function authRoutes(app: FastifyInstance) {
   })
 
   app.get('/api/me', async (req, _reply) => {
-    const user = await getSessionUser(req);
-    const nextPlaceAt = user ? await getNextPlaceAt(user.id) : 0;
+    const session = await getSessionUser(req);
+    if (!session) return { user: null, nextPlaceAt: 0 } satisfies MeResponse;
 
-    return { user, nextPlaceAt } satisfies MeResponse;
+    // The display name can change after sign-in, so it's read fresh, not from the session.
+    const [nextPlaceAt, profiles] = await Promise.all([
+      getNextPlaceAt(session.id),
+      getProfiles([session.id]),
+    ]);
+    const displayName = profiles.get(session.id)?.display_name ?? null;
+
+    return { user: { ...session, displayName }, nextPlaceAt } satisfies MeResponse;
+  })
+
+  app.put('/api/me/display-name', async (req, reply) => {
+    const user = await getSessionUser(req);
+    if (!user) return reply.code(401).send({ error: 'Not logged in' });
+
+    const parsed = DisplayNameBody.safeParse(req.body);
+    if (!parsed.success) {
+      const message = parsed.error.issues[0]?.message ?? 'Invalid name.';
+      return reply.code(400).send({ error: message, issues: parsed.error.issues });
+    }
+
+    if (await isBanned(user.id)) {
+      return reply.code(403).send({ error: 'Your account is banned from UTPlace.' });
+    }
+
+    const displayName = parsed.data.displayName || null;
+    if (!(await setDisplayName(user.id, displayName))) {
+      return reply.code(409).send({ error: 'Someone already goes by that name.' });
+    }
+
+    req.log.info({ userId: user.id, displayName }, 'display name changed');
+    return { displayName } satisfies DisplayNameResponse;
   })
 
   app.post('/auth/logout', async (req, reply) => {

@@ -6,8 +6,12 @@ import {
 } from '@utplace/shared'
 import type {
   AnnounceBody,
+  DisplayNameBody,
+  DisplayNameResponse,
   ExchangeBody,
   MeResponse,
+  OnlineResponse,
+  PublicOnlineResponse,
   PlacePixelBody,
   PixelInfoResponse,
   PlacePixelResponse,
@@ -88,6 +92,27 @@ export async function clearAnnouncement(): Promise<{ ok: boolean }> {
 /** Admin only: the latest placements and region fills at (x, y), newest first. */
 export async function getPixelInfo(x: number, y: number): Promise<PixelInfoResponse> {
   return json(await fetch(`/api/admin/pixel?x=${x}&y=${y}`))
+}
+
+/** Public: names of who's online (no emails). */
+export async function getPublicOnline(): Promise<PublicOnlineResponse> {
+  return json(await fetch('/api/online'))
+}
+
+/** Admin only: who's connected right now. */
+export async function getOnline(): Promise<OnlineResponse> {
+  return json(await fetch('/api/admin/online'))
+}
+
+/** Change (or clear, with '') the name others see. */
+export async function setDisplayName(body: DisplayNameBody): Promise<DisplayNameResponse> {
+  return json(
+    await fetch('/api/me/display-name', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  )
 }
 
 export async function getMe(): Promise<MeResponse> {

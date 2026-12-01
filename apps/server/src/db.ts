@@ -53,6 +53,45 @@ export async function getAccess(userId: string): Promise<{ role: Role; banned: b
   return row ?? null
 }
 
+/** Email and display name for each id that has a profile row. */
+export async function getProfiles(
+  ids: string[],
+): Promise<Map<string, { email: string; display_name: string | null }>> {
+  if (ids.length === 0) return new Map()
+  const rows = await sql<{ id: string; email: string; display_name: string | null }[]>`
+    select id, email, display_name from public.profiles where id in ${sql(ids)}
+  `
+  return new Map(rows.map((r) => [r.id, r]))
+}
+
+/**
+ * Set (or clear, with null) a user's display name. Returns false, changing nothing, if
+ * another user already goes by that name: as their display name or their email username,
+ * compared case-insensitively, so nobody can pose as someone else.
+ *
+ * The check and the write are one statement, which narrows (but, without a unique index,
+ * doesn't fully close) the window for two people claiming the same name at once.
+ */
+export async function setDisplayName(userId: string, displayName: string | null): Promise<boolean> {
+  const rows = await sql`
+    update public.profiles set display_name = ${displayName}
+    where id = ${userId}
+      and (
+        ${displayName}::text is null
+        or not exists (
+          select 1 from public.profiles other
+          where other.id <> ${userId}
+            and (
+              lower(other.display_name) = lower(${displayName})
+              or lower(split_part(other.email, '@', 1)) = lower(${displayName})
+            )
+        )
+      )
+    returning id
+  `
+  return rows.length > 0
+}
+
 /** Append one placement to the history (for timelapses and moderation). */
 export async function recordPixel(userId: string, x: number, y: number, color: number): Promise<void> {
   await sql`

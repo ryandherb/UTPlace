@@ -2,6 +2,8 @@ import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from 'ws'
 import { ANNOUNCEMENT_TTL_SECONDS, type ServerMessage } from '@utplace/shared'
 import { keys, redis, subscriber } from './redis.ts'
+import { getSessionUser } from './auth.ts'
+import { addConnection, getPresence, onlineCount, removeConnection, startPresenceHeartbeat } from './presence.ts'
 
 /**
  * Real-time fan-out.
@@ -20,6 +22,28 @@ function sendToAll(data: string) {
   for (const socket of sockets) {
     if (socket.readyState === socket.OPEN) socket.send(data)
   }
+}
+
+/** Joins and leaves within this window are batched into one 'online' broadcast. */
+const ONLINE_BROADCAST_DELAY_MS = 2_000
+let onlineBroadcastTimer: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * Tell every client (on every instance) the new online count, soon. Debounced so a
+ * burst of connects/disconnects costs one presence read and one message.
+ */
+function scheduleOnlineBroadcast(app: FastifyInstance) {
+  if (onlineBroadcastTimer) return
+  onlineBroadcastTimer = setTimeout(async () => {
+    onlineBroadcastTimer = undefined
+    try {
+      const msg: ServerMessage = { type: 'online', online: onlineCount(await getPresence()) }
+      await redis.publish(keys.pixelChannel, JSON.stringify(msg))
+    } catch (err) {
+      app.log.error(err, 'Failed to broadcast online count')
+    }
+  }, ONLINE_BROADCAST_DELAY_MS)
+  onlineBroadcastTimer.unref()
 }
 
 /** Call this after a pixel is successfully written. */
@@ -63,10 +87,34 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
     if (channel === keys.pixelChannel) sendToAll(message)
   })
 
-  app.get('/ws', { websocket: true }, (socket) => {
+  const stopHeartbeat = startPresenceHeartbeat(
+    () => scheduleOnlineBroadcast(app),
+    (err) => app.log.error(err, 'Presence heartbeat failed'),
+  )
+  app.addHook('onClose', async () => {
+    clearTimeout(onlineBroadcastTimer)
+    await stopHeartbeat()
+  })
+
+  app.get('/ws', { websocket: true }, (socket, req) => {
+    // Added right away so no broadcast is missed while we look up who this is.
     sockets.add(socket)
-    const hello: ServerMessage = { type: 'hello', online: sockets.size }
-    socket.send(JSON.stringify(hello))
+
+    // The browser sends the session cookie with the upgrade request. Identity is fixed for
+    // the life of the socket; the client reconnects when it logs in or out.
+    const presence = getSessionUser(req)
+      .catch((err) => {
+        app.log.error(err, 'Failed to read session for WebSocket')
+        return null
+      })
+      .then((user) => addConnection(user?.id ?? null))
+    presence
+      .then(async () => {
+        scheduleOnlineBroadcast(app)
+        const hello: ServerMessage = { type: 'hello', online: onlineCount(await getPresence()) }
+        if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(hello))
+      })
+      .catch((err) => app.log.error(err, 'Failed to register WebSocket presence'))
 
     // Catch this client up on an announcement it missed. (If one is published in the
     // meantime it may arrive twice; the client treats the same sentAt as the same banner.)
@@ -77,7 +125,13 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
       })
       .catch((err) => app.log.error(err, 'Failed to read current announcement'))
 
-    socket.on('close', () => sockets.delete(socket))
+    socket.on('close', () => {
+      sockets.delete(socket)
+      presence
+        .then((member) => removeConnection(member))
+        .then(() => scheduleOnlineBroadcast(app))
+        .catch((err) => app.log.error(err, 'Failed to remove WebSocket presence'))
+    })
     // Clients don't send anything yet; pixels go through POST /api/pixel so auth/cooldown
     // stay in normal HTTP handlers. Add socket.on('message', ...) here if that changes.
   })

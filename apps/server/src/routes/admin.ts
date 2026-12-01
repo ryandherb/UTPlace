@@ -1,8 +1,9 @@
-import { AnnounceBody, PixelInfoQuery, RegionBody, ResizeBody, type PixelInfoResponse } from "@utplace/shared";
+import { AnnounceBody, PixelInfoQuery, RegionBody, ResizeBody, type OnlineResponse, type PixelInfoResponse } from "@utplace/shared";
 import type { FastifyInstance } from "fastify";
 import { requireRole } from "../auth";
 import { resize, setRegion } from "../canvas";
-import { getPixelHistory, recordRegion } from "../db";
+import { getPixelHistory, getProfiles, recordRegion } from "../db";
+import { getPresence, onlineCount } from "../presence";
 import { clearAnnouncement, publishAnnouncement, publishRegion, publishResize } from "../ws";
 
 export async function adminRoutes(app: FastifyInstance) {
@@ -40,6 +41,30 @@ export async function adminRoutes(app: FastifyInstance) {
         const { x, y } = parsed.data;
         const history = await getPixelHistory(x, y);
         return { x, y, history } satisfies PixelInfoResponse
+    });
+
+    /** Who's connected right now: counts plus each logged-in user's email and display name. */
+    app.get('/api/admin/online', async () => {
+        const presence = await getPresence();
+        const profiles = await getProfiles([...presence.users.keys()]);
+
+        const users = [...presence.users].map(([userId, connections]) => {
+            const profile = profiles.get(userId);
+            return {
+                userId,
+                email: profile?.email ?? null,
+                displayName: profile?.display_name ?? null,
+                connections,
+            };
+        });
+        users.sort((a, b) => (a.email ?? '\uffff').localeCompare(b.email ?? '\uffff'));
+
+        return {
+            online: onlineCount(presence),
+            connections: presence.connections,
+            anonymous: presence.anonymous,
+            users,
+        } satisfies OnlineResponse
     });
 
     app.post('/api/admin/announce', async (req, reply) => {

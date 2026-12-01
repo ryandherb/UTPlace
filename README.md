@@ -56,9 +56,8 @@ Open http://localhost:5173. The browser console should log `ws: {type: 'hello', 
 
 ## What needs to be done
 
-1. **Moderation** Enable moderation such as deleting pixel sections, refreshing canvas to blank, resizing, etc.
-2. **Production email:** set custom SMTP (Resend) in Supabase so confirmation and reset emails aren't rate-limited.
-3. **Postgres (Supabase)** tables and server wiring are in. Still to build on top: timelapse replays from `pixel_events`, moderation tools (ban UI, area rollback), display names.
+1. **Production email:** set custom SMTP (Resend) in Supabase so confirmation and reset emails aren't rate-limited.
+2. **Postgres (Supabase)** tables and server wiring are in. Still to build on top: timelapse replays from `pixel_events`, moderation tools (ban UI, area rollback), display names.
 4. **Deploy** (see below).
 
 ## Scripts (root)

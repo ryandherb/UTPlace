@@ -175,6 +175,63 @@ h1 {
   font-size: 0.875rem;
 }
 
+.display-name {
+  font: inherit;
+  padding: 0.15rem 0.4rem;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.display-name span {
+  color: #a1a1aa;
+}
+
+.display-name:hover {
+  border-color: #e4e4e7;
+  background: #f4f4f5;
+}
+
+.display-name-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  max-width: 22rem;
+}
+
+.display-name-form input,
+.display-name-form button[type='submit'] {
+  font: inherit;
+  padding: 0.3rem 0.5rem;
+}
+
+.display-name-form input {
+  width: 11rem;
+}
+
+.display-name-hint {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.75rem;
+  color: #71717a;
+  text-align: right;
+}
+
+.display-name-form .login-message--error {
+  text-align: right;
+}
+
+.role-badge {
+  font-size: 0.75rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+}
+
 .admin {
   position: relative;
 }
@@ -256,6 +313,102 @@ h1 {
 .admin-size {
   font-size: 0.875rem;
   color: #52525b;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.online {
+  position: relative;
+}
+
+.online-count {
+  font: inherit;
+  font-size: 0.875rem;
+  padding: 0.15rem 0.5rem;
+  color: #52525b;
+  background: none;
+  border: 1px solid #e4e4e7;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.online-count::before {
+  content: '';
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-right: 0.4rem;
+  border-radius: 50%;
+  background: #16a34a;
+  vertical-align: 0.05rem;
+}
+
+.online-count:hover,
+.online-count[aria-expanded='true'] {
+  background: #f4f4f5;
+}
+
+.online-popover {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  left: 0;
+  z-index: 10;
+  width: 16rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  background: #fff;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+}
+
+.online-popover h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.online-note {
+  margin: 0;
+  font-size: 0.875rem;
+  color: #71717a;
+}
+
+.online-list {
+  width: 100%;
+  max-height: 12rem;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.online-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5rem;
+  padding: 0.25rem 0;
+}
+
+.online-list li + li {
+  border-top: 1px solid #f4f4f5;
+}
+
+.online-email,
+.online-tabs {
+  font-size: 0.75rem;
+  color: #71717a;
+}
+
+.online-tabs {
+  margin-left: auto;
 }
 
 .pixel-tooltip {

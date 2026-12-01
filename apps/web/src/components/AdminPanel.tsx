@@ -1,17 +1,18 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ANNOUNCEMENT_MAX_LENGTH,
   ANNOUNCEMENT_TTL_SECONDS,
   MAX_CANVAS_DIMENSION,
   type CanvasSize,
+  type OnlineResponse,
 } from '@utplace/shared'
-import { announce, clearAnnouncement, fillRegion, resizeCanvas } from '../lib/api.ts'
+import { announce, clearAnnouncement, fillRegion, getOnline, resizeCanvas } from '../lib/api.ts'
 import { Palette } from './Palette.tsx'
 
 /**
  * Admin-only tools: fill a rectangle of the canvas with one color
- * (POST /api/admin/region), resize the canvas (POST /api/admin/resize) and
- * broadcast a banner to every user (POST/DELETE /api/admin/announce). The server re-checks the role, so hiding
+ * (POST /api/admin/region), resize the canvas (POST /api/admin/resize), see who's
+ * online (GET /api/admin/online) and broadcast a banner to every user (POST/DELETE /api/admin/announce). The server re-checks the role, so hiding
  * this component is only cosmetic.
  */
 
@@ -133,11 +134,66 @@ export default function AdminPanel({ size }: { size: CanvasSize | null }) {
               <p className="login-message login-message--error" role="alert">{status.message}</p>
             )}
           </form>
+          <OnlineList />
           {size && <ResizeForm key={`${size.width}x${size.height}`} size={size} />}
           <AnnounceForm />
         </div>
       )}
     </div>
+  )
+}
+
+const ONLINE_REFRESH_MS = 10_000
+
+/** Who's connected, refreshed while the panel is open. */
+function OnlineList() {
+  const [data, setData] = useState<OnlineResponse | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    async function load() {
+      try {
+        const next = await getOnline()
+        if (cancelled) return
+        setData(next)
+        setError(null)
+      } catch (err) {
+        if (!cancelled) setError(errorMessage(err, 'Could not load who is online.'))
+      }
+    }
+    void load()
+    const timer = setInterval(load, ONLINE_REFRESH_MS)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [])
+
+  return (
+    <section className="admin-section">
+      <h2>Online now</h2>
+      {error && <p className="login-message login-message--error" role="alert">{error}</p>}
+      {!data && !error && <span className="admin-size">Loading…</span>}
+      {data && (
+        <>
+          <span className="admin-size">
+            {data.users.length} logged in · {data.anonymous} logged out · {data.connections} tabs
+          </span>
+          {data.users.length > 0 && (
+            <ul className="online-list">
+              {data.users.map((u) => (
+                <li key={u.userId}>
+                  <span className="online-name">{u.displayName ?? u.email ?? u.userId}</span>
+                  {u.displayName && u.email && <span className="online-email">{u.email}</span>}
+                  {u.connections > 1 && <span className="online-tabs">{u.connections} tabs</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
   )
 }
 

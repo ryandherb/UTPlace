@@ -4,6 +4,8 @@ const INITIAL_BACKOFF_MS = 500
 const MAX_BACKOFF_MS = 30_000
 
 type SocketHandlers = {
+  /** Called every time the socket opens, including the first time and after reconnects. */
+  onOpen?: () => void
   /** Called for every valid server message. */
   onMessage: (msg: ServerMessage) => void
   /**
@@ -13,7 +15,7 @@ type SocketHandlers = {
   onReconnect?: () => void
 }
 
-export function connectSocket({ onMessage, onReconnect }: SocketHandlers): () => void {
+export function connectSocket({ onOpen, onMessage, onReconnect }: SocketHandlers): () => void {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
   const url = `${proto}://${location.host}/ws`
 
@@ -30,6 +32,7 @@ export function connectSocket({ onMessage, onReconnect }: SocketHandlers): () =>
 
     socket.addEventListener('open', () => {
       attempt = 0
+      onOpen?.()
       if (hasConnected) onReconnect?.()
       hasConnected = true
     })

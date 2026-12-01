@@ -10,6 +10,7 @@ import { canvasRoutes } from './routes/canvas.ts'
 import { pixelRoutes } from './routes/pixel.ts'
 import { authRoutes } from './routes/auth.ts'
 import { adminRoutes } from './routes/admin.ts'
+import { onlineRoutes } from './routes/online.ts'
 
 const app = Fastify({
   logger: {
@@ -26,6 +27,7 @@ await app.register(healthRoutes)
 await app.register(canvasRoutes)
 await app.register(pixelRoutes)
 await app.register(authRoutes)
+await app.register(onlineRoutes)
 await app.register(adminRoutes)
 
 const shutdown = async () => {
