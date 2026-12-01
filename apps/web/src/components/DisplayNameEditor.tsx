@@ -1,12 +1,15 @@
 import { useState } from 'react'
 import { DISPLAY_NAME_MAX_LENGTH, publicName } from '@utplace/shared'
 import { setDisplayName } from '../lib/api.ts'
+import { Profanity } from '@2toad/profanity'
 
 interface Props {
   email: string
   displayName: string | null
   onChange: (displayName: string | null) => void
 }
+
+const profanity = new Profanity({ wholeWord: false })
 
 /**
  * The signed-in user's name in the header; click it to rename yourself. This is the name
@@ -27,8 +30,14 @@ export function DisplayNameEditor({ email, displayName, onChange }: Props) {
 
   async function handleSubmit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
-    setSaving(true)
     setError(null)
+
+    if (draft && profanity.exists(draft)) {
+      setError('Please pick a name without inappropriate language.')
+      return
+    }
+
+    setSaving(true)
     try {
       const res = await setDisplayName({ displayName: draft })
       onChange(res.displayName)
