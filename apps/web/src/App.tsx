@@ -16,6 +16,7 @@ import { DisplayNameEditor } from './components/DisplayNameEditor.tsx'
 import { type Announcement, isDismissed } from './lib/announcement.ts'
 import { ChatPanel } from './components/ChatPanel.tsx'
 import { chatReducer, initialChatState, isChatMessage } from './lib/chat.ts'
+import { HistoryExport } from './components/HistoryExport.tsx'
 
 type ApiError = Error & { status?: number; body?: { nextPlaceAt?: number } }
 
@@ -37,6 +38,7 @@ function App() {
   // The socket waits for the first /api/me so it connects once, as the right user.
   const [authReady, setAuthReady] = useState(false)
   const [chatOpen, setChatOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [chat, dispatchChat] = useReducer(chatReducer, initialChatState)
   const socketRef = useRef<SocketHandle | null>(null)
   /** Read from socket callbacks, which outlive renders. */
@@ -211,6 +213,9 @@ function App() {
           >
             Chat
           </button>
+          <button type="button" className="history-toggle" onClick={() => setHistoryOpen(true)}>
+            History
+          </button>
         </div>
         {isAdmin &&
           <AdminPanel size={canvas} />
@@ -235,6 +240,7 @@ function App() {
         <AnnouncementBanner announcement={announcement} onDismiss={() => setAnnouncement(null)} />
       )}
       <CanvasView ref={canvasRef} canvas={canvas} onPixelClick={handlePixelClick} onHoverPixel={setHover} />
+      {historyOpen && <HistoryExport onClose={() => setHistoryOpen(false)} />}
       <PixelTooltip hover={hover} isAdmin={isAdmin} />
       {chatOpen && (
         <ChatPanel

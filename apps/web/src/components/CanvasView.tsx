@@ -26,6 +26,8 @@ interface Props {
   onPixelClick: (x: number, y: number) => void
   /** Called as the cursor moves over the board; null when it leaves, drags, or is off the board. */
   onHoverPixel?: (hover: HoverPixel | null) => void
+  /** Disable placing pixels when this view is used for a replay preview. */
+  interactive?: boolean
 }
 
 /**
@@ -35,7 +37,7 @@ interface Props {
  * CSS scales it up with `image-rendering: pixelated` so it stays crisp.
  * Wheel zooms toward the cursor and dragging pans, via a CSS transform on a wrapper div.
  */
-export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel }: Props) {
+export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel, interactive = true }: Props) {
   // Before the first load, a 1x1 placeholder; nothing is drawn or clickable until data arrives.
   const width = canvas?.width ?? 1
   const height = canvas?.height ?? 1
@@ -176,7 +178,7 @@ export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel 
       return
     }
     const p = toBoardCoords(e.clientX, e.clientY)
-    if (p) onPixelClick(p.x, p.y)
+    if (p && interactive) onPixelClick(p.x, p.y)
   }
 
   return (
@@ -198,8 +200,8 @@ export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel 
           ref={ref}
           width={width}
           height={height}
-          className="board"
-          onClick={handleClick}
+          className={interactive ? 'board' : 'board board--preview'}
+          onClick={interactive ? handleClick : undefined}
         />
       </div>
     </div>

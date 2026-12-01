@@ -2,7 +2,7 @@ import { AnnounceBody, PixelInfoQuery, RegionBody, ResizeBody, type OnlineRespon
 import type { FastifyInstance } from "fastify";
 import { requireRole } from "../auth";
 import { resize, setRegion } from "../canvas";
-import { getPixelHistory, getProfiles, recordRegion } from "../db";
+import { getPixelHistory, getProfiles, recordCanvasResize, recordRegion } from "../db";
 import { getPresence, onlineCount } from "../presence";
 import { clearAnnouncement, publishAnnouncement, publishRegion, publishResize } from "../ws";
 
@@ -20,11 +20,12 @@ export async function adminRoutes(app: FastifyInstance) {
         if (!(await setRegion(x1, y1, x2, y2, color))) {
             return reply.code(400).send({ error: 'Region goes off the canvas.' })
         }
+        const placedAt = new Date();
         await publishRegion(x1, y1, x2, y2, color);
 
         // History is best-effort, like recordPixel: the fill is already live.
         const adminId = req.user!.id;
-        recordRegion(adminId, x1, y1, x2, y2, color).catch((err) => {
+        recordRegion(adminId, x1, y1, x2, y2, color, placedAt).catch((err) => {
             req.log.error({ err, adminId, x1, y1, x2, y2, color }, 'failed to record region event')
         });
 
@@ -95,6 +96,10 @@ export async function adminRoutes(app: FastifyInstance) {
             req.log.error({ err, width, height }, 'canvas resize failed')
             return reply.code(503).send({ error: (err as Error).message })
         }
+        const resizedAt = new Date();
+        recordCanvasResize(width, height, resizedAt).catch((err) => {
+            req.log.error({ err, width, height }, 'failed to record canvas resize event')
+        });
         await publishResize(width, height);
         req.log.info({ adminId: req.user!.id, width, height }, 'canvas resized')
 

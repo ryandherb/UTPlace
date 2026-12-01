@@ -93,21 +93,162 @@ export async function setDisplayName(userId: string, displayName: string | null)
 }
 
 /** Append one placement to the history (for timelapses and moderation). */
-export async function recordPixel(userId: string, x: number, y: number, color: number): Promise<void> {
+export async function recordPixel(userId: string, x: number, y: number, color: number, placedAt = new Date()): Promise<void> {
   await sql`
-    insert into public.pixel_events (user_id, x, y, color)
-    values (${userId}, ${x}, ${y}, ${color})
+    insert into public.pixel_events (user_id, x, y, color, placed_at)
+    values (${userId}, ${x}, ${y}, ${color}, ${placedAt})
   `
 }
 
 /** Record an admin region fill, so pixel lookups know the old placers were overwritten. */
 export async function recordRegion(
-  adminId: string, x1: number, y1: number, x2: number, y2: number, color: number,
+  adminId: string, x1: number, y1: number, x2: number, y2: number, color: number, placedAt = new Date(),
 ): Promise<void> {
   await sql`
-    insert into public.region_events (admin_id, x1, y1, x2, y2, color)
-    values (${adminId}, ${Math.min(x1, x2)}, ${Math.min(y1, y2)}, ${Math.max(x1, x2)}, ${Math.max(y1, y2)}, ${color})
+    insert into public.region_events (admin_id, x1, y1, x2, y2, color, placed_at)
+    values (${adminId}, ${Math.min(x1, x2)}, ${Math.min(y1, y2)}, ${Math.max(x1, x2)}, ${Math.max(y1, y2)}, ${color}, ${placedAt})
   `
+}
+
+/** Record a canvas resize for historical reconstruction. */
+export async function recordCanvasResize(width: number, height: number, resizedAt = new Date()): Promise<void> {
+  await sql`
+    insert into public.canvas_resize_events (width, height, created_at)
+    values (${width}, ${height}, ${resizedAt})
+  `
+}
+
+export interface ReplayEvent {
+  type: 'pixel' | 'region' | 'resize'
+  at: string
+  x?: number
+  y?: number
+  x1?: number
+  y1?: number
+  x2?: number
+  y2?: number
+  color?: number
+  width?: number
+  height?: number
+}
+
+export interface ReplayData {
+  width: number
+  height: number
+  /** Packed 4-bit-per-pixel canvas state at `start`. */
+  state: string
+  events: ReplayEvent[]
+  earliestEventAt: string | null
+  incomplete: boolean
+}
+
+/** Rebuild the canvas at a timestamp, then return the ordered events in the requested window. */
+export async function getCanvasReplay(start: Date, end: Date): Promise<ReplayData> {
+  const rows = await sql<{
+    type: ReplayEvent['type']
+    at: Date
+    x: number | null
+    y: number | null
+    x1: number | null
+    y1: number | null
+    x2: number | null
+    y2: number | null
+    color: number | null
+    width: number | null
+    height: number | null
+  }[]>`
+    select type, at, x, y, x1, y1, x2, y2, color, width, height
+    from (
+      select 'pixel'::text as type, placed_at as at, x, y,
+        null::integer as x1, null::integer as y1, null::integer as x2, null::integer as y2,
+        color, null::integer as width, null::integer as height, 0 as ordering
+      from public.pixel_events where placed_at <= ${end}
+      union all
+      select 'region', placed_at, null, null, x1, y1, x2, y2, color, null, null, 1
+      from public.region_events where placed_at <= ${end}
+      union all
+      select 'resize', created_at, null, null, null, null, null, null, null, width, height, 2
+      from public.canvas_resize_events where created_at <= ${end}
+    ) history
+    order by at, ordering
+    limit ${MAX_REPLAY_EVENTS + 1}
+  `
+
+  if (rows.length > MAX_REPLAY_EVENTS) throw new ReplayTooLargeError()
+
+  const firstAt = rows[0]?.at ?? null
+  let width = 500
+  let height = 500
+  let state = Buffer.alloc(Math.ceil((width * height) / 2))
+  const events: ReplayEvent[] = []
+  for (const row of rows) {
+    if (row.at >= start) {
+      events.push({
+        type: row.type,
+        at: new Date(row.at).toISOString(),
+        ...(row.x !== null && { x: row.x }),
+        ...(row.y !== null && { y: row.y }),
+        ...(row.x1 !== null && { x1: row.x1 }),
+        ...(row.y1 !== null && { y1: row.y1 }),
+        ...(row.x2 !== null && { x2: row.x2 }),
+        ...(row.y2 !== null && { y2: row.y2 }),
+        ...(row.color !== null && { color: row.color }),
+        ...(row.width !== null && { width: row.width }),
+        ...(row.height !== null && { height: row.height }),
+      })
+      if (events.length > MAX_REPLAY_WINDOW_EVENTS) throw new ReplayTooLargeError()
+      continue
+    }
+
+    if (row.type === 'resize') {
+      const next = Buffer.alloc(Math.ceil((row.width! * row.height!) / 2))
+      for (let y = 0; y < Math.min(height, row.height!); y++) {
+        for (let x = 0; x < Math.min(width, row.width!); x++) {
+          writeColor(next, y * row.width! + x, readColor(state, y * width + x))
+        }
+      }
+      state = next
+      width = row.width!
+      height = row.height!
+    } else if (row.type === 'pixel') {
+      if (row.x! < width && row.y! < height) writeColor(state, row.y! * width + row.x!, row.color!)
+    } else {
+      paintRegion(state, width, height, row.x1!, row.y1!, row.x2!, row.y2!, row.color!)
+    }
+  }
+
+  return {
+    width,
+    height,
+    state: state.toString('base64'),
+    events,
+    earliestEventAt: firstAt ? new Date(firstAt).toISOString() : null,
+    incomplete: true,
+  }
+}
+
+export class ReplayTooLargeError extends Error {}
+
+const MAX_REPLAY_EVENTS = 100_000
+const MAX_REPLAY_WINDOW_EVENTS = 20_000
+
+function readColor(buffer: Buffer, index: number): number {
+  return index & 1 ? buffer[index >> 1] & 0x0f : buffer[index >> 1] >> 4
+}
+
+function writeColor(buffer: Buffer, index: number, color: number) {
+  const byteIndex = index >> 1
+  buffer[byteIndex] = index & 1
+    ? (buffer[byteIndex] & 0xf0) | color
+    : (buffer[byteIndex] & 0x0f) | (color << 4)
+}
+
+function paintRegion(buffer: Buffer, width: number, height: number, x1: number, y1: number, x2: number, y2: number, color: number) {
+  for (let y = Math.max(0, y1); y <= Math.min(height - 1, y2); y++) {
+    for (let x = Math.max(0, x1); x <= Math.min(width - 1, x2); x++) {
+      writeColor(buffer, y * width + x, color)
+    }
+  }
 }
 
 interface HistoryRow {

@@ -38,10 +38,11 @@ export async function pixelRoutes(app: FastifyInstance) {
     if (!(await setPixel(x, y, color))) {
       return reply.code(400).send({ error: 'That pixel is off the canvas.' })
     }
+    const placedAt = new Date()
     await publishPixel(x, y, color);
 
     // History is best-effort: the pixel is already live, so don't fail or slow the request.
-    recordPixel(user.id, x, y, color).catch((err) => {
+    recordPixel(user.id, x, y, color, placedAt).catch((err) => {
       req.log.error({ err, userId: user.id, x, y, color }, 'failed to record pixel event')
     })
 

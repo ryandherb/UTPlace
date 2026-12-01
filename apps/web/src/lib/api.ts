@@ -34,6 +34,29 @@ async function json<T>(res: Response): Promise<T> {
 /** The board: raw bytes (4 bits per pixel, two pixels per byte, high nibble first) and its size. */
 export type CanvasData = CanvasSize & { data: Uint8Array }
 
+export interface CanvasReplayEvent {
+  type: 'pixel' | 'region' | 'resize'
+  at: string
+  x?: number; y?: number
+  x1?: number; y1?: number; x2?: number; y2?: number
+  color?: number
+  width?: number; height?: number
+}
+
+export interface CanvasReplay {
+  width: number
+  height: number
+  state: string
+  events: CanvasReplayEvent[]
+  earliestEventAt: string | null
+  incomplete: boolean
+}
+
+export async function getCanvasReplay(start: string, end: string): Promise<CanvasReplay> {
+  const query = new URLSearchParams({ start, end })
+  return json(await fetch(`/api/canvas/history?${query}`))
+}
+
 export async function getCanvas(): Promise<CanvasData> {
   const res = await fetch('/api/canvas')
   if (!res.ok) throw new Error(`GET /api/canvas → ${res.status}`)

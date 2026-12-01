@@ -175,6 +175,13 @@ export const PixelInfoQuery = z.object({
 })
 export type PixelInfoQuery = z.infer<typeof PixelInfoQuery>
 
+/** GET /api/canvas/history: return a bounded replay window. */
+export const CanvasHistoryQuery = z.object({
+  start: z.coerce.date(),
+  end: z.coerce.date(),
+}).refine(({ start, end }) => end > start, 'End must be after start.')
+export type CanvasHistoryQuery = z.infer<typeof CanvasHistoryQuery>
+
 export const PixelHistoryEntry = z.object({
   /** 'pixel' = a normal placement; 'region' = an admin region fill covering this pixel. */
   kind: z.enum(['pixel', 'region']),

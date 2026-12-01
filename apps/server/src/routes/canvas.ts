@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify'
 import { CANVAS_HEIGHT_HEADER, CANVAS_WIDTH_HEADER } from '@utplace/shared'
 import { getCanvas } from '../canvas'
+import { CanvasHistoryQuery } from '@utplace/shared'
+import { getCanvasReplay, ReplayTooLargeError } from '../db'
 
 /**
  * GET /api/canvas: the full canvas as raw bytes (4 bits per pixel, row-major),
@@ -15,4 +17,21 @@ export async function canvasRoutes(app: FastifyInstance) {
     reply.header('cache-control', 'no-store');
     return reply.send(buffer);
   });
+
+  app.get('/api/canvas/history', async (req, reply) => {
+    const parsed = CanvasHistoryQuery.safeParse(req.query)
+    if (!parsed.success) return reply.code(400).send({ error: 'Invalid history range.' })
+    const { start, end } = parsed.data
+    if (end.getTime() > Date.now() || end.getTime() - start.getTime() > 7 * 24 * 60 * 60 * 1000) {
+      return reply.code(400).send({ error: 'Choose a past time range of at most 7 days.' })
+    }
+    try {
+      return await getCanvasReplay(start, end)
+    } catch (err) {
+      if (err instanceof ReplayTooLargeError) {
+        return reply.code(413).send({ error: 'This replay has too many changes. Choose a shorter time range.' })
+      }
+      throw err
+    }
+  })
 }
