@@ -1,4 +1,5 @@
 import postgres from 'postgres'
+import type { Role } from '@utplace/shared'
 import { env } from './env.ts'
 
 /**
@@ -22,6 +23,7 @@ export interface Profile {
   email: string
   display_name: string | null
   banned: boolean
+  role: Role
 }
 
 /** Create the user's profile on first sign-in (or refresh the email) and return it. */
@@ -30,7 +32,7 @@ export async function upsertProfile(id: string, email: string): Promise<Profile>
     insert into public.profiles (id, email)
     values (${id}, ${email})
     on conflict (id) do update set email = excluded.email
-    returning id, email, display_name, banned
+    returning id, email, display_name, banned, role
   `
   return profile!
 }
@@ -41,6 +43,14 @@ export async function isBanned(userId: string): Promise<boolean> {
     select banned from public.profiles where id = ${userId}
   `
   return row?.banned ?? false
+}
+
+/** Current role and ban flag, read fresh (not from the session). Null if no profile row. */
+export async function getAccess(userId: string): Promise<{ role: Role; banned: boolean } | null> {
+  const [row] = await sql<{ role: Role; banned: boolean }[]>`
+    select role, banned from public.profiles where id = ${userId}
+  `
+  return row ?? null
 }
 
 /** Append one placement to the history (for timelapses and moderation). */

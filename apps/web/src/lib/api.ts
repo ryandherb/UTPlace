@@ -1,4 +1,11 @@
-import type { ExchangeBody, MeResponse, PlacePixelBody, PlacePixelResponse } from '@utplace/shared'
+import type {
+  ExchangeBody,
+  MeResponse,
+  PlacePixelBody,
+  PlacePixelResponse,
+  RegionBody,
+  RegionResponse,
+} from '@utplace/shared'
 
 /** Thin typed wrappers around the server's HTTP API. All calls are same-origin (Vite proxies them). */
 
@@ -20,6 +27,17 @@ export async function getCanvas(): Promise<Uint8Array> {
 export async function placePixel(body: PlacePixelBody): Promise<PlacePixelResponse> {
   return json(
     await fetch('/api/pixel', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  )
+}
+
+/** Admin only: fill a rectangle (inclusive corners) with one color. */
+export async function fillRegion(body: RegionBody): Promise<RegionResponse> {
+  return json(
+    await fetch('/api/admin/region', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),

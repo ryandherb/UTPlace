@@ -5,6 +5,8 @@ import { CANVAS_HEIGHT, CANVAS_WIDTH, PALETTE } from '@utplace/shared'
 export interface CanvasHandle {
   /** Paint one board pixel without redrawing the whole canvas. */
   paintPixel: (x: number, y: number, color: number) => void
+  /** Paint a rectangle (inclusive corners, any order) in one color. */
+  paintRegion: (x1: number, y1: number, x2: number, y2: number, color: number) => void
 }
 
 interface Props {
@@ -66,6 +68,18 @@ export function CanvasView({ ref: handleRef, data, onPixelClick }: Props) {
         if (x < 0 || y < 0 || x >= CANVAS_WIDTH || y >= CANVAS_HEIGHT) return
         ctx.fillStyle = fill
         ctx.fillRect(x, y, 1, 1)
+      },
+      paintRegion(x1, y1, x2, y2, color) {
+        const ctx = ref.current?.getContext('2d')
+        const fill = PALETTE[color]
+        if (!ctx || fill === undefined) return
+        const left = Math.max(0, Math.min(x1, x2))
+        const top = Math.max(0, Math.min(y1, y2))
+        const right = Math.min(CANVAS_WIDTH - 1, Math.max(x1, x2))
+        const bottom = Math.min(CANVAS_HEIGHT - 1, Math.max(y1, y2))
+        if (left > right || top > bottom) return
+        ctx.fillStyle = fill
+        ctx.fillRect(left, top, right - left + 1, bottom - top + 1)
       },
     }),
     [],

@@ -28,6 +28,11 @@ export async function publishPixel(x: number, y: number, color: number): Promise
   await redis.publish(keys.pixelChannel, JSON.stringify(msg))
 }
 
+export async function publishRegion(x1: number, y1: number, x2: number, y2: number, color: number) {
+  const msg: ServerMessage = { type: 'region', x1, y1, x2, y2, color }
+  await redis.publish(keys.pixelChannel, JSON.stringify(msg))
+}
+
 export async function registerWebSocket(app: FastifyInstance): Promise<void> {
   await subscriber.subscribe(keys.pixelChannel)
   subscriber.on('message', (channel, message) => {

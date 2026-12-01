@@ -41,7 +41,7 @@ export async function authRoutes(app: FastifyInstance) {
       return reply.code(403).send({ error: 'Your account is banned from UTPlace.' })
     }
 
-    const sessionId = await createSession({ id: user.id, email })
+    const sessionId = await createSession({ id: user.id, email, role: profile.role })
 
     reply.setCookie(SESSION_COOKIE, sessionId, {
       path: '/', httpOnly: true, sameSite: 'lax', secure: isProd, signed: true,

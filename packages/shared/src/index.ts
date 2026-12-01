@@ -66,11 +66,36 @@ export const ExchangeBody = z.object({
 })
 export type ExchangeBody = z.infer<typeof ExchangeBody>
 
+/** Moderation role, lowest to highest. Stored in `profiles.role`. */
+export const ROLES = ['user', 'mod', 'admin'] as const
+export const Role = z.enum(ROLES)
+export type Role = z.infer<typeof Role>
+
+/** True if `role` is at least `min` (admin > mod > user). */
+export function hasRole(role: Role, min: Role): boolean {
+  return ROLES.indexOf(role) >= ROLES.indexOf(min)
+}
+
+export const RegionBody = z.object({
+  x1: z.number().int().min(0).max(CANVAS_WIDTH - 1),
+  y1: z.number().int().min(0).max(CANVAS_HEIGHT - 1),
+  x2: z.number().int().min(0).max(CANVAS_WIDTH - 1),
+  y2: z.number().int().min(0).max(CANVAS_HEIGHT - 1),
+  color: z.number().int().min(0).max(PALETTE.length - 1),
+})
+export type RegionBody = z.infer<typeof RegionBody>
+
+export const RegionResponse = z.object({
+  ok: z.boolean(),
+});
+export type RegionResponse = z.infer<typeof RegionResponse>
+
 export const MeResponse = z.object({
   user: z
     .object({
       id: z.string(),
       email: z.string(),
+      role: Role,
     })
     .nullable(),
   /** Unix ms timestamp; 0 if the user can place now. */
@@ -94,5 +119,11 @@ export const ServerMessage = z.discriminatedUnion('type', [
     /** Number of currently connected clients. */
     online: z.number(),
   }),
+  z.object({
+    type: z.literal('region'),
+    x1: z.number(), y1: z.number(),
+    x2: z.number(), y2: z.number(),
+    color: z.number(),
+  })
 ])
 export type ServerMessage = z.infer<typeof ServerMessage>

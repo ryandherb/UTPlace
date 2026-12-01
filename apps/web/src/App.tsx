@@ -6,6 +6,7 @@ import { LoginForm, NewPasswordForm } from './components/LoginForm.tsx'
 import { connectSocket } from './lib/socket.ts'
 import { exchange, getCanvas, getMe, logout, placePixel } from './lib/api.ts'
 import { clearAuthHash, supabase, urlAuthError, urlAuthType } from './lib/supabase.ts'
+import AdminPanel from './components/AdminPanel.tsx'
 
 type ApiError = Error & { status?: number; body?: { nextPlaceAt?: number } }
 
@@ -15,6 +16,7 @@ function App() {
   const [nextPlaceAt, setNextPlaceAt] = useState(0)
   const [showLoginForm, setShowLoginForm] = useState<boolean>(false)
   const [userEmail, setUserEmail] = useState<string | null>(null)
+  const [isAdmin, setIsAdmin] = useState<boolean>(false); 
   const [settingPassword, setSettingPassword] = useState(false)
   const [authNotice, setAuthNotice] = useState<string | null>(urlAuthError)
 
@@ -24,6 +26,7 @@ function App() {
     try {
       const me = await getMe()
       setUserEmail(me.user?.email ?? null)
+      setIsAdmin(me?.user?.role === 'admin')
       setShowLoginForm(!me.user)
       setNextPlaceAt(me.nextPlaceAt)
     } catch (err) {
@@ -77,6 +80,8 @@ function App() {
       onMessage: (msg) => {
         if (msg.type === 'pixel') {
           canvasRef.current?.paintPixel(msg.x, msg.y, msg.color)
+        } else if (msg.type === 'region') {
+          canvasRef.current?.paintRegion(msg.x1, msg.y1, msg.x2, msg.y2, msg.color)
         }
       },
       // Pixels placed while we were offline were never delivered; reload the full canvas.
@@ -108,6 +113,9 @@ function App() {
     <div className="app">
       <header>
         <h1>UTPlace</h1>
+        {isAdmin && 
+          <AdminPanel />
+        }
         {settingPassword ? (
           <NewPasswordForm onLoggedIn={handleLoggedIn} />
         ) : showLoginForm ? (
@@ -115,7 +123,7 @@ function App() {
         ) : (
           userEmail && (
             <div className="account">
-              <span>{userEmail}</span>
+              <span>{userEmail} {isAdmin && " - Admin"}</span>
               <button type="button" className="link-button" onClick={handleLogout}>
                 Log out
               </button>
