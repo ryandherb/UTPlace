@@ -15,6 +15,8 @@ const Env = z.object({
   SUPABASE_URL: z.string().url(),
   /** Publishable (anon) key: only used to verify access tokens, never a secret key. */
   SUPABASE_PUBLISHABLE_KEY: z.string().min(1),
+  /** Supabase Postgres, transaction pooler URI (Connect → Transaction pooler, port 6543). Server only. */
+  DATABASE_URL: z.string().url(),
   NODE_ENV: z.string().default('development'),
 })
 

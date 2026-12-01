@@ -4,6 +4,7 @@ import { createSession, destroySession, getSessionUser, isAllowedEmail, SESSION_
 import { isProd } from '../env'
 import { getNextPlaceAt } from '../cooldown'
 import { supabase } from '../supabase'
+import { upsertProfile } from '../db'
 
 /**
  * Email/password auth is handled by Supabase in the browser (sign up, confirm email,
@@ -34,7 +35,13 @@ export async function authRoutes(app: FastifyInstance) {
       return reply.code(403).send({ error: 'Use your college email.' })
     }
 
-    const sessionId = await createSession({ id: user.id, email: user.email.toLowerCase() })
+    const email = user.email.toLowerCase()
+    const profile = await upsertProfile(user.id, email)
+    if (profile.banned) {
+      return reply.code(403).send({ error: 'Your account is banned from UTPlace.' })
+    }
+
+    const sessionId = await createSession({ id: user.id, email })
 
     reply.setCookie(SESSION_COOKIE, sessionId, {
       path: '/', httpOnly: true, sameSite: 'lax', secure: isProd, signed: true,

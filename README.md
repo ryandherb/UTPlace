@@ -10,6 +10,7 @@ A campus-only take on r/place: a shared pixel canvas where signed-in students pl
 | Backend | Fastify + WebSockets (Node/TS) | `apps/server` |
 | Data | Redis (canvas bitfield, cooldowns, sessions, pub/sub) | `docker-compose.yml` |
 | Accounts | Supabase Auth (email + password, confirm once) | Supabase dashboard |
+| History | Supabase Postgres (`profiles`, `pixel_events`) | `supabase/migrations` |
 | Shared types | constants, palette, zod schemas | `packages/shared` |
 
 ## How it works
@@ -27,6 +28,7 @@ Browser (React)                     Server (Fastify)                       Redis
 - **Canvas:** one Redis string used as a bitfield, 4 bits per pixel (16 colors). 500×500 is 125 KB and 1000×1000 is 500 KB. The browser downloads it once, then applies live updates from the WebSocket.
 - **Cooldown:** `SET cooldown:<userId> 1 NX EX <seconds>` checks and starts the cooldown in one atomic command.
 - **Auth (Supabase email + password):** students sign up with an `@<ALLOWED_EMAIL_DOMAIN>` address and confirm it once by email. After that, signing in sends no email. The browser signs in with Supabase and posts the access token to `POST /auth/exchange`. The server verifies the token, checks that the email is confirmed and on the allowed domain, and sets its own signed session cookie (stored in Redis for 30 days). Password resets go through Supabase's email link.
+- **Postgres (Supabase):** the server connects directly through the transaction pooler (`DATABASE_URL`, `apps/server/src/db.ts`). `/auth/exchange` creates a `profiles` row on first sign-in and refuses banned users, and `/api/pixel` also checks the ban. Every placed pixel is appended to `pixel_events` after it goes live; a failed insert is logged and doesn't fail the request. Both tables have RLS on with no policies, so only the server can reach them.
 - **Live updates go through Redis pub/sub**, so you can run more than one server process later without changing anything.
 
 ## Getting started
@@ -35,48 +37,27 @@ Prereqs: Node 22+, Docker.
 
 ```bash
 docker compose up -d                     # start Redis
-cp .env.example apps/server/.env         # adjust ALLOWED_EMAIL_DOMAIN, Supabase keys etc.
+cp .env.example apps/server/.env         # adjust ALLOWED_EMAIL_DOMAIN, Supabase keys, DATABASE_URL etc.
 cp apps/web/.env.example apps/web/.env.local
 npm install
 npm run dev                              # web on :5173, server on :3001
 ```
 
+Database (one time): run `supabase/migrations/*.sql` in the Supabase SQL editor (or `supabase db push` with the Supabase CLI). Set `DATABASE_URL` to the **Transaction pooler** URI from the dashboard's **Connect** button.
+
 Check it's alive:
 
 ```bash
-curl localhost:3001/health               # {"ok":true,"redis":"PONG"}
+curl localhost:3001/health               # {"ok":true,"redis":"PONG","postgres":"ok"}
 ```
 
 Open http://localhost:5173. The browser console should log `ws: {type: 'hello', ...}`.
-
-### Supabase setup (one time)
-
-1. Create a project. Under **Authentication → Sign In / Providers → Email**, enable email and turn on **Confirm email**.
-2. **Authentication → URL Configuration:** set Site URL to `APP_URL` (`http://localhost:5173` in dev) and add it to the redirect URLs.
-3. Restrict sign-ups to the college domain with a **Before User Created** hook. Run this in the SQL editor, then select it under **Authentication → Hooks**:
-
-   ```sql
-   create or replace function public.hook_restrict_signup_domain(event jsonb)
-   returns jsonb language plpgsql as $$
-   begin
-     if lower(event->'user'->>'email') not like '%@utexas.edu' then
-       return jsonb_build_object('error', jsonb_build_object(
-         'http_code', 403, 'message', 'Use your college email.'));
-     end if;
-     return '{}'::jsonb;
-   end $$;
-   grant execute on function public.hook_restrict_signup_domain to supabase_auth_admin;
-   revoke execute on function public.hook_restrict_signup_domain from authenticated, anon, public;
-   ```
-
-   The server checks `ALLOWED_EMAIL_DOMAIN` again at `/auth/exchange`, so a misconfigured hook can't let outsiders place pixels.
-4. Supabase's built-in mailer only sends a few emails per hour, which is fine for dev. For production, set custom SMTP (for example Resend) under **Authentication → Emails → SMTP Settings**.
 
 ## What needs to be done
 
 1. **Moderation** Enable moderation such as deleting pixel sections, refreshing canvas to blank, resizing, etc.
 2. **Production email:** set custom SMTP (Resend) in Supabase so confirmation and reset emails aren't rate-limited.
-3. **Postgres (Supabase)** for `profiles` (banned flag, display name) and full pixel history (timelapse replays, moderation)
+3. **Postgres (Supabase)** tables and server wiring are in. Still to build on top: timelapse replays from `pixel_events`, moderation tools (ban UI, area rollback), display names.
 4. **Deploy** (see below).
 
 ## Scripts (root)

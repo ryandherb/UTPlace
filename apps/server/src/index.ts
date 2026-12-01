@@ -3,6 +3,7 @@ import cookie from '@fastify/cookie'
 import websocket from '@fastify/websocket'
 import { env } from './env.ts'
 import { redis, subscriber } from './redis.ts'
+import { sql } from './db.ts'
 import { registerWebSocket } from './ws.ts'
 import { healthRoutes } from './routes/health.ts'
 import { canvasRoutes } from './routes/canvas.ts'
@@ -28,6 +29,7 @@ const shutdown = async () => {
   await app.close()
   redis.disconnect()
   subscriber.disconnect()
+  await sql.end({ timeout: 5 })
   process.exit(0)
 }
 process.on('SIGINT', shutdown)
