@@ -1,7 +1,8 @@
-import { AnnounceBody, RegionBody } from "@utplace/shared";
+import { AnnounceBody, PixelInfoQuery, RegionBody, type PixelInfoResponse } from "@utplace/shared";
 import type { FastifyInstance } from "fastify";
 import { requireRole } from "../auth";
 import { setRegion } from "../canvas";
+import { getPixelHistory, recordRegion } from "../db";
 import { clearAnnouncement, publishAnnouncement, publishRegion } from "../ws";
 
 export async function adminRoutes(app: FastifyInstance) {
@@ -18,7 +19,25 @@ export async function adminRoutes(app: FastifyInstance) {
         await setRegion(x1, y1, x2, y2, color);
         await publishRegion(x1, y1, x2, y2, color);
 
+        // History is best-effort, like recordPixel: the fill is already live.
+        const adminId = req.user!.id;
+        recordRegion(adminId, x1, y1, x2, y2, color).catch((err) => {
+            req.log.error({ err, adminId, x1, y1, x2, y2, color }, 'failed to record region event')
+        });
+
         return { ok: true }
+    });
+
+    /** Who placed this pixel: the latest placements and fills at (x, y), newest first. */
+    app.get('/api/admin/pixel', async (req, reply) => {
+        const parsed = PixelInfoQuery.safeParse(req.query)
+        if (!parsed.success) {
+            return reply.code(400).send({ error: 'Invalid query', issues: parsed.error.issues })
+        }
+
+        const { x, y } = parsed.data;
+        const history = await getPixelHistory(x, y);
+        return { x, y, history } satisfies PixelInfoResponse
     });
 
     app.post('/api/admin/announce', async (req, reply) => {

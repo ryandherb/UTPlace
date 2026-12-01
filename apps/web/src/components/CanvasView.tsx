@@ -9,12 +9,22 @@ export interface CanvasHandle {
   paintRegion: (x1: number, y1: number, x2: number, y2: number, color: number) => void
 }
 
+/** The board pixel under the cursor, plus the cursor's viewport position (for placing a tooltip). */
+export interface HoverPixel {
+  x: number
+  y: number
+  clientX: number
+  clientY: number
+}
+
 interface Props {
   ref?: Ref<CanvasHandle>
   /** Raw canvas bytes from GET /api/canvas, or null while loading. */
   data: Uint8Array | null
   /** Called with the board coordinates the user clicked. */
   onPixelClick: (x: number, y: number) => void
+  /** Called as the cursor moves over the board; null when it leaves, drags, or is off the board. */
+  onHoverPixel?: (hover: HoverPixel | null) => void
 }
 
 /**
@@ -24,7 +34,7 @@ interface Props {
  * CSS scales it up with `image-rendering: pixelated` so it stays crisp.
  * Wheel zooms toward the cursor and dragging pans, via a CSS transform on a wrapper div.
  */
-export function CanvasView({ ref: handleRef, data, onPixelClick }: Props) {
+export function CanvasView({ ref: handleRef, data, onPixelClick, onHoverPixel }: Props) {
   const ref = useRef<HTMLCanvasElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const boardRef = useRef<HTMLDivElement>(null)
@@ -108,7 +118,29 @@ export function CanvasView({ ref: handleRef, data, onPixelClick }: Props) {
     suppressClick.current = false
   }
 
+  /** Viewport point -> board pixel, or null if it's off the board. */
+  function toBoardCoords(clientX: number, clientY: number): { x: number; y: number } | null {
+    const rect = ref.current?.getBoundingClientRect()
+    if (!rect) return null
+    const x = Math.floor(((clientX - rect.left) / rect.width) * CANVAS_WIDTH)
+    const y = Math.floor(((clientY - rect.top) / rect.height) * CANVAS_HEIGHT)
+    if (x < 0 || y < 0 || x >= CANVAS_WIDTH || y >= CANVAS_HEIGHT) return null
+    return { x, y }
+  }
+
+  function updateHover(e: React.PointerEvent<HTMLDivElement>) {
+    if (!onHoverPixel) return
+    // Touch has no hover; a finger down is a tap or a drag.
+    if (e.pointerType === 'touch' || drag.current?.moved) {
+      onHoverPixel(null)
+      return
+    }
+    const p = toBoardCoords(e.clientX, e.clientY)
+    onHoverPixel(p ? { ...p, clientX: e.clientX, clientY: e.clientY } : null)
+  }
+
   function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    updateHover(e)
     const d = drag.current
     if (!d || d.id !== e.pointerId) return
     if (!d.moved) {
@@ -130,6 +162,7 @@ export function CanvasView({ ref: handleRef, data, onPixelClick }: Props) {
     suppressClick.current = d.moved
     drag.current = null
     setDragging(false)
+    updateHover(e)
   }
 
   function handleClick(e: React.MouseEvent<HTMLCanvasElement>) {
@@ -137,11 +170,8 @@ export function CanvasView({ ref: handleRef, data, onPixelClick }: Props) {
       suppressClick.current = false
       return
     }
-    const rect = e.currentTarget.getBoundingClientRect()
-    const x = Math.floor(((e.clientX - rect.left) / rect.width) * CANVAS_WIDTH)
-    const y = Math.floor(((e.clientY - rect.top) / rect.height) * CANVAS_HEIGHT)
-    if (x < 0 || y < 0 || x >= CANVAS_WIDTH || y >= CANVAS_HEIGHT) return
-    onPixelClick(x, y)
+    const p = toBoardCoords(e.clientX, e.clientY)
+    if (p) onPixelClick(p.x, p.y)
   }
 
   return (
@@ -152,6 +182,7 @@ export function CanvasView({ ref: handleRef, data, onPixelClick }: Props) {
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
+      onPointerLeave={() => onHoverPixel?.(null)}
     >
       <div
         ref={boardRef}

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { type CanvasHandle, CanvasView } from './components/CanvasView.tsx'
+import { type CanvasHandle, CanvasView, type HoverPixel } from './components/CanvasView.tsx'
+import { PixelTooltip } from './components/PixelTooltip.tsx'
+import { clearPixelInfo, invalidatePixel, invalidateRegion } from './lib/pixelInfo.ts'
 import { Palette } from './components/Palette.tsx'
 import { CooldownTimer } from './components/CooldownTimer.tsx'
 import { LoginForm, NewPasswordForm } from './components/LoginForm.tsx'
@@ -22,6 +24,7 @@ function App() {
   const [settingPassword, setSettingPassword] = useState(false)
   const [authNotice, setAuthNotice] = useState<string | null>(urlAuthError)
   const [announcement, setAnnouncement] = useState<Announcement | null>(null);
+  const [hover, setHover] = useState<HoverPixel | null>(null)
 
   const canvasRef = useRef<CanvasHandle>(null)
 
@@ -48,6 +51,8 @@ function App() {
   async function handleLogout() {
     await logout()
     setUserEmail(null)
+    setIsAdmin(false)
+    clearPixelInfo()
     setShowLoginForm(true)
     setNextPlaceAt(0)
   }
@@ -83,8 +88,10 @@ function App() {
       onMessage: (msg) => {
         if (msg.type === 'pixel') {
           canvasRef.current?.paintPixel(msg.x, msg.y, msg.color)
+          invalidatePixel(msg.x, msg.y)
         } else if (msg.type === 'region') {
           canvasRef.current?.paintRegion(msg.x1, msg.y1, msg.x2, msg.y2, msg.color)
+          invalidateRegion(msg.x1, msg.y1, msg.x2, msg.y2)
         } else if (msg.type === 'announcement') {
           const next = { message: msg.message, sentAt: msg.sentAt }
           setAnnouncement(isDismissed(next) ? null : next)
@@ -94,6 +101,7 @@ function App() {
       },
       // Pixels placed while we were offline were never delivered; reload the full canvas.
       onReconnect: () => {
+        clearPixelInfo()
         getCanvas()
           .then(setCanvas)
           .catch((err) => console.error('GET /api/canvas failed after reconnect', err))
@@ -142,7 +150,8 @@ function App() {
       {announcement && (
         <AnnouncementBanner announcement={announcement} onDismiss={() => setAnnouncement(null)} />
       )}
-      <CanvasView ref={canvasRef} data={canvas} onPixelClick={handlePixelClick} />
+      <CanvasView ref={canvasRef} data={canvas} onPixelClick={handlePixelClick} onHoverPixel={setHover} />
+      <PixelTooltip hover={hover} isAdmin={isAdmin} />
       <footer>
         <Palette selected={color} onSelect={setColor} />
         <CooldownTimer nextPlaceAt={nextPlaceAt} />

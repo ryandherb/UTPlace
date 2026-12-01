@@ -1,5 +1,5 @@
 import postgres from 'postgres'
-import type { Role } from '@utplace/shared'
+import { PIXEL_HISTORY_LIMIT, type PixelHistoryEntry, type Role } from '@utplace/shared'
 import { env } from './env.ts'
 
 /**
@@ -59,4 +59,59 @@ export async function recordPixel(userId: string, x: number, y: number, color: n
     insert into public.pixel_events (user_id, x, y, color)
     values (${userId}, ${x}, ${y}, ${color})
   `
+}
+
+/** Record an admin region fill, so pixel lookups know the old placers were overwritten. */
+export async function recordRegion(
+  adminId: string, x1: number, y1: number, x2: number, y2: number, color: number,
+): Promise<void> {
+  await sql`
+    insert into public.region_events (admin_id, x1, y1, x2, y2, color)
+    values (${adminId}, ${Math.min(x1, x2)}, ${Math.min(y1, y2)}, ${Math.max(x1, x2)}, ${Math.max(y1, y2)}, ${color})
+  `
+}
+
+interface HistoryRow {
+  color: number
+  placed_at: Date
+  user_id: string | null
+  email: string | null
+  display_name: string | null
+}
+
+/** Latest placements and region fills that touched (x, y), newest first. */
+export async function getPixelHistory(
+  x: number, y: number, limit = PIXEL_HISTORY_LIMIT,
+): Promise<PixelHistoryEntry[]> {
+  const [pixels, regions] = await Promise.all([
+    sql<HistoryRow[]>`
+      select e.color, e.placed_at, e.user_id, p.email, p.display_name
+      from public.pixel_events e
+      left join public.profiles p on p.id = e.user_id
+      where e.x = ${x} and e.y = ${y}
+      order by e.placed_at desc
+      limit ${limit}
+    `,
+    sql<HistoryRow[]>`
+      select r.color, r.placed_at, r.admin_id as user_id, p.email, p.display_name
+      from public.region_events r
+      left join public.profiles p on p.id = r.admin_id
+      where ${x} between r.x1 and r.x2 and ${y} between r.y1 and r.y2
+      order by r.placed_at desc
+      limit ${limit}
+    `,
+  ])
+
+  const toEntry = (kind: PixelHistoryEntry['kind']) => (r: HistoryRow): PixelHistoryEntry => ({
+    kind,
+    color: r.color,
+    placedAt: new Date(r.placed_at).toISOString(),
+    userId: r.user_id,
+    email: r.email,
+    displayName: r.display_name,
+  })
+
+  return [...pixels.map(toEntry('pixel')), ...regions.map(toEntry('region'))]
+    .sort((a, b) => b.placedAt.localeCompare(a.placedAt))
+    .slice(0, limit)
 }

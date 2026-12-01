@@ -3,6 +3,7 @@ import type {
   ExchangeBody,
   MeResponse,
   PlacePixelBody,
+  PixelInfoResponse,
   PlacePixelResponse,
   RegionBody,
   RegionResponse,
@@ -60,6 +61,11 @@ export async function announce(body: AnnounceBody): Promise<{ ok: boolean }> {
 /** Admin only: take the current announcement down for everyone. */
 export async function clearAnnouncement(): Promise<{ ok: boolean }> {
   return json(await fetch('/api/admin/announce', { method: 'DELETE' }))
+}
+
+/** Admin only: the latest placements and region fills at (x, y), newest first. */
+export async function getPixelInfo(x: number, y: number): Promise<PixelInfoResponse> {
+  return json(await fetch(`/api/admin/pixel?x=${x}&y=${y}`))
 }
 
 export async function getMe(): Promise<MeResponse> {

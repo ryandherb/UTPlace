@@ -103,6 +103,37 @@ export const MeResponse = z.object({
 })
 export type MeResponse = z.infer<typeof MeResponse>
 
+/** GET /api/admin/pixel?x=&y=: who placed this pixel (query strings arrive as strings). */
+export const PixelInfoQuery = z.object({
+  x: z.coerce.number().int().min(0).max(CANVAS_WIDTH - 1),
+  y: z.coerce.number().int().min(0).max(CANVAS_HEIGHT - 1),
+})
+export type PixelInfoQuery = z.infer<typeof PixelInfoQuery>
+
+export const PixelHistoryEntry = z.object({
+  /** 'pixel' = a normal placement; 'region' = an admin region fill covering this pixel. */
+  kind: z.enum(['pixel', 'region']),
+  color: z.number(),
+  /** ISO timestamp. */
+  placedAt: z.string(),
+  /** Null if the user's profile was deleted. */
+  userId: z.string().nullable(),
+  email: z.string().nullable(),
+  displayName: z.string().nullable(),
+})
+export type PixelHistoryEntry = z.infer<typeof PixelHistoryEntry>
+
+/** How many recent placements the pixel lookup returns. */
+export const PIXEL_HISTORY_LIMIT = 5
+
+export const PixelInfoResponse = z.object({
+  x: z.number(),
+  y: z.number(),
+  /** Newest first, at most PIXEL_HISTORY_LIMIT entries. */
+  history: z.array(PixelHistoryEntry),
+})
+export type PixelInfoResponse = z.infer<typeof PixelInfoResponse>
+
 /** How long an announcement stays up (and is shown to people who connect later). */
 export const ANNOUNCEMENT_TTL_SECONDS = 60 * 60
 

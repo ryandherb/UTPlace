@@ -10,7 +10,7 @@ A campus-only take on r/place: a shared pixel canvas where signed-in students pl
 | Backend | Fastify + WebSockets (Node/TS) | `apps/server` |
 | Data | Redis (canvas bitfield, cooldowns, sessions, pub/sub) | `docker-compose.yml` |
 | Accounts | Supabase Auth (email + password, confirm once) | Supabase dashboard |
-| History | Supabase Postgres (`profiles`, `pixel_events`) | `supabase/migrations` |
+| History | Supabase Postgres (`profiles`, `pixel_events`, `region_events`) | `supabase/migrations` |
 | Shared types | constants, palette, zod schemas | `packages/shared` |
 
 ## How it works
@@ -29,6 +29,7 @@ Browser (React)                     Server (Fastify)                       Redis
 - **Cooldown:** `SET cooldown:<userId> 1 NX EX <seconds>` checks and starts the cooldown in one atomic command.
 - **Auth (Supabase email + password):** students sign up with an `@<ALLOWED_EMAIL_DOMAIN>` address and confirm it once by email. After that, signing in sends no email. The browser signs in with Supabase and posts the access token to `POST /auth/exchange`. The server verifies the token, checks that the email is confirmed and on the allowed domain, and sets its own signed session cookie (stored in Redis for 30 days). Password resets go through Supabase's email link.
 - **Postgres (Supabase):** the server connects directly through the transaction pooler (`DATABASE_URL`, `apps/server/src/db.ts`). `/auth/exchange` creates a `profiles` row on first sign-in and refuses banned users, and `/api/pixel` also checks the ban. Every placed pixel is appended to `pixel_events` after it goes live; a failed insert is logged and doesn't fail the request. Both tables have RLS on with no policies, so only the server can reach them.
+- **Pixel hover:** hovering the board shows the pixel's coordinates. For admins it also calls `GET /api/admin/pixel?x=&y=` after the cursor rests for 250 ms. That returns the last 5 placements at that spot, with email or display name and time, merged from `pixel_events` and `region_events` (admin fills are recorded there so an overwritten placer isn't blamed). Results are cached in the browser and dropped when a live update touches that pixel. Note: the base `profiles` and `pixel_events` tables were created in the Supabase dashboard and aren't in `supabase/migrations` yet.
 - **Live updates go through Redis pub/sub**, so you can run more than one server process later without changing anything.
 
 ## Getting started

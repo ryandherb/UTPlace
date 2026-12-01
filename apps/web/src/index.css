@@ -257,3 +257,59 @@ h1 {
   font-size: 0.875rem;
   color: #52525b;
 }
+
+.pixel-tooltip {
+  position: fixed;
+  z-index: 20;
+  pointer-events: none;
+  max-width: 20rem;
+  padding: 0.35rem 0.55rem;
+  background: #fff;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: #18181b;
+}
+
+.pixel-tooltip-coords {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.pixel-tooltip-latest,
+.pixel-tooltip-history li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+
+.pixel-tooltip-latest {
+  margin-top: 0.25rem;
+}
+
+.pixel-tooltip-history {
+  margin: 0.3rem 0 0;
+  padding: 0.3rem 0 0;
+  list-style: none;
+  border-top: 1px solid #e4e4e7;
+  color: #52525b;
+}
+
+.pixel-tooltip-swatch {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.2);
+}
+
+.pixel-tooltip-muted {
+  color: #71717a;
+}
+
+.pixel-tooltip-error {
+  color: #b91c1c;
+}
