@@ -49,6 +49,8 @@ export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel,
   // Active pointer drag; `moved` flips once it passes DRAG_THRESHOLD so the trailing click is ignored.
   const drag = useRef<{ id: number; startX: number; startY: number; lastX: number; lastY: number; moved: boolean } | null>(null)
   const suppressClick = useRef(false)
+  // Board pixel under the cursor, drawn as an outline so the user sees where they'll paint.
+  const [hovered, setHovered] = useState<{ x: number; y: number } | null>(null)
 
   useEffect(() => {
     const ctx = ref.current?.getContext('2d')
@@ -136,14 +138,15 @@ export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel,
   }
 
   function updateHover(e: React.PointerEvent<HTMLDivElement>) {
-    if (!onHoverPixel) return
     // Touch has no hover; a finger down is a tap or a drag.
-    if (e.pointerType === 'touch' || drag.current?.moved) {
-      onHoverPixel(null)
-      return
-    }
-    const p = toBoardCoords(e.clientX, e.clientY)
-    onHoverPixel(p ? { ...p, clientX: e.clientX, clientY: e.clientY } : null)
+    const p = e.pointerType === 'touch' || drag.current?.moved ? null : toBoardCoords(e.clientX, e.clientY)
+    setHovered(prev => (prev?.x === p?.x && prev?.y === p?.y ? prev : p))
+    onHoverPixel?.(p ? { ...p, clientX: e.clientX, clientY: e.clientY } : null)
+  }
+
+  function clearHover() {
+    setHovered(null)
+    onHoverPixel?.(null)
   }
 
   function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
@@ -181,6 +184,19 @@ export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel,
     if (p && interactive) onPixelClick(p.x, p.y)
   }
 
+  // The hover box is drawn in screen space (outside the zoomed layer): browsers round border
+  // widths to whole pixels *before* the CSS scale, so a border inside it would grow with zoom.
+  const board = boardRef.current
+  const cell = ((ref.current?.clientWidth ?? 0) / width) * view.zoom
+  const hoverBox = interactive && hovered && board
+    ? {
+        left: board.offsetLeft + view.x + hovered.x * cell,
+        top: board.offsetTop + view.y + hovered.y * cell,
+        width: cell,
+        height: cell,
+      }
+    : null
+
   return (
     <div
       ref={wrapRef}
@@ -189,7 +205,7 @@ export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel,
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      onPointerLeave={() => onHoverPixel?.(null)}
+      onPointerLeave={clearHover}
     >
       <div
         ref={boardRef}
@@ -204,6 +220,7 @@ export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel,
           onClick={interactive ? handleClick : undefined}
         />
       </div>
+      {hoverBox && <div className="pixel-hover" style={hoverBox} />}
     </div>
   )
 }

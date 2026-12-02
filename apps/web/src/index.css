@@ -106,6 +106,7 @@ h1 {
 }
 
 .canvas-wrap {
+  position: relative;
   overflow: hidden;
   display: grid;
   place-items: center;
@@ -121,6 +122,14 @@ h1 {
 .board-transform {
   transform-origin: 0 0;
   will-change: transform;
+}
+
+/* Outline around the board pixel under the cursor. */
+.pixel-hover {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid #ef4444;
+  pointer-events: none;
 }
 
 .board {
