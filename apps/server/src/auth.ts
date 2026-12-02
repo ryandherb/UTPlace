@@ -28,8 +28,9 @@ export function randomToken(bytes = 32): string {
   return randomBytes(bytes).toString('base64url')
 }
 
-/** Is this an allowed college address? (Works as-is.) */
+/** Is this an allowed college address? ALLOWED_EMAIL_DOMAIN=* allows any address (testing only). */
 export function isAllowedEmail(email: string): boolean {
+  if (env.ALLOWED_EMAIL_DOMAIN.trim() === '*') return true
   return email.toLowerCase().endsWith(`@${env.ALLOWED_EMAIL_DOMAIN.toLowerCase()}`)
 }
 
