@@ -26,6 +26,14 @@ function Countdown({ nextPlaceAt }: Props) {
   }, [nextPlaceAt])
 
   const remaining = Math.max(0, nextPlaceAt - now)
+
+  useEffect(() => {
+    document.title = remaining > 0 ? `(${formatDuration(remaining)}) UTPlace` : 'Ready to Place · UTPlace'
+  }, [remaining])
+
+  // Restore the plain title when the timer goes away (e.g. navigating to a legal page).
+  useEffect(() => () => { document.title = 'UTPlace' }, [])
+
   if (remaining <= 0) {
     return <div className="cooldown">Ready to place!</div>
   }
