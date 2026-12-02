@@ -69,6 +69,4 @@ Open http://localhost:5173. The browser console should log `ws: {type: 'hello', 
 
 ## Later
 
-- **Production email:** custom SMTP (Resend) in Supabase.
-- **Postgres (Supabase)** for profiles and full pixel history (timelapse replays, finding vandals).
 - **Deploy:** one small VM (Fly.io, Railway, or a campus server) runs the Node server plus managed Redis. Serve the built `apps/web/dist` from the same domain (a reverse proxy, or `@fastify/static`) so cookies and WebSockets need no CORS setup. The web app routes by path (`/privacy`, `/terms`), so any path that isn't `/api`, `/auth`, `/ws` or a file in `dist` must return `index.html` (with `@fastify/static`, a `setNotFoundHandler` that sends it).
