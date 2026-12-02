@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { GIFEncoder, applyPalette, quantize } from 'gifenc'
 import { PALETTE } from '@utplace/shared'
-import { getCanvasReplay, type CanvasData, type CanvasReplay, type CanvasReplayEvent } from '../lib/api.ts'
+import { getCanvas, getCanvasReplay, type CanvasData, type CanvasReplay, type CanvasReplayEvent } from '../lib/api.ts'
 import { CanvasView } from './CanvasView.tsx'
 
-type Status = 'idle' | 'loading' | 'exporting'
+type Status = 'idle' | 'loading' | 'exporting' | 'snapshot'
 type Crop = { x: number; y: number; width: number; height: number }
 
 function localDateInput(date: Date) {
@@ -102,6 +102,45 @@ function renderGifFrame(state: CanvasData, crop: Crop, start: Date, end: Date): 
   return ctx.getImageData(0, 0, output.width, output.height)
 }
 
+/** Render the board at `scale` screen pixels per canvas pixel (nearest-neighbour, so it stays crisp). */
+async function canvasToPng(state: CanvasData, scale: number): Promise<Blob> {
+  const base = document.createElement('canvas')
+  base.width = state.width
+  base.height = state.height
+  const baseCtx = base.getContext('2d')!
+  const image = baseCtx.createImageData(state.width, state.height)
+  const rgb = PALETTE.map((hex) => [
+    parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16),
+  ])
+  for (let i = 0; i < state.width * state.height; i++) {
+    const [r, g, b] = rgb[readColor(state.data, i)]
+    const p = i * 4
+    image.data[p] = r; image.data[p + 1] = g; image.data[p + 2] = b; image.data[p + 3] = 255
+  }
+  baseCtx.putImageData(image, 0, 0)
+  let output = base
+  if (scale > 1) {
+    output = document.createElement('canvas')
+    output.width = state.width * scale
+    output.height = state.height * scale
+    const ctx = output.getContext('2d')!
+    ctx.imageSmoothingEnabled = false
+    ctx.drawImage(base, 0, 0, output.width, output.height)
+  }
+  return new Promise((resolve, reject) => {
+    output.toBlob((blob) => blob ? resolve(blob) : reject(new Error('PNG export failed.')), 'image/png')
+  })
+}
+
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 export function HistoryExport({ onClose }: { onClose: () => void }) {
   const now = useMemo(() => new Date(), [])
   const [start, setStart] = useState(() => localDateInput(new Date(now.getTime() - 24 * 60 * 60 * 1000)))
@@ -113,6 +152,7 @@ export function HistoryExport({ onClose }: { onClose: () => void }) {
   const [cropEnabled, setCropEnabled] = useState(false)
   const [crop, setCrop] = useState<Crop>({ x: 0, y: 0, width: 100, height: 100 })
   const [playing, setPlaying] = useState(false)
+  const [pngScale, setPngScale] = useState(4)
   const timer = useRef<number | null>(null)
   const preview = useMemo(() => replay ? stateAt(replay, cursor) : null, [replay, cursor])
 
@@ -137,6 +177,18 @@ export function HistoryExport({ onClose }: { onClose: () => void }) {
       setCropEnabled(false)
     } catch (err) {
       setError((err as Error).message || 'Could not load canvas history.')
+    } finally { setStatus('idle') }
+  }
+
+  async function downloadCurrentPng() {
+    setStatus('snapshot'); setError(null)
+    try {
+      const current = await getCanvas()
+      const blob = await canvasToPng(current, pngScale)
+      const stamp = localDateInput(new Date()).replace(':', '')
+      downloadBlob(blob, `utplace-${stamp}.png`)
+    } catch (err) {
+      setError((err as Error).message || 'Could not download the canvas.')
     } finally { setStatus('idle') }
   }
 
@@ -186,12 +238,8 @@ export function HistoryExport({ onClose }: { onClose: () => void }) {
       encoder.finish()
       const bytes = encoder.bytes()
       const binary = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
-      const url = URL.createObjectURL(new Blob([binary], { type: 'image/gif' }))
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `utplace-${from.toISOString().slice(0, 10)}-to-${to.toISOString().slice(0, 10)}.gif`
-      link.click()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      downloadBlob(new Blob([binary], { type: 'image/gif' }),
+        `utplace-${from.toISOString().slice(0, 10)}-to-${to.toISOString().slice(0, 10)}.gif`)
     } catch (err) {
       setError((err as Error).message || 'GIF export failed.')
     } finally { setStatus('idle') }
@@ -206,10 +254,17 @@ export function HistoryExport({ onClose }: { onClose: () => void }) {
     <div className="history-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <section className="history-panel" role="dialog" aria-modal="true" aria-labelledby="history-title">
         <header className="history-header">
-          <div><h2 id="history-title">Canvas history</h2><p>Preview a moment, then download it as a GIF.</p></div>
+          <div><h2 id="history-title">Canvas history</h2><p>Download the board as it is now, or preview a past range and download it as a GIF.</p></div>
           <button type="button" className="history-close" onClick={onClose} aria-label="Close history">×</button>
         </header>
         <div className="history-content">
+          <div className="history-snapshot">
+            <div><strong>Current canvas</strong><span>Save a PNG of the board right now.</span></div>
+            <label>Scale <select value={pngScale} onChange={(e) => setPngScale(Number(e.target.value))}>
+              {[1, 4, 8, 16].map((n) => <option key={n} value={n}>{n}×</option>)}
+            </select></label>
+            <button type="button" className="history-download" onClick={downloadCurrentPng} disabled={status !== 'idle'}>{status === 'snapshot' ? 'Saving…' : 'Download PNG'}</button>
+          </div>
           <div className="history-fields">
             <label>From <input type="datetime-local" value={start} onChange={(e) => { setReplay(null); setStart(e.target.value) }} /></label>
             <label>To <input type="datetime-local" value={end} onChange={(e) => { setReplay(null); setEnd(e.target.value) }} /></label>
