@@ -8,7 +8,13 @@ import { isPlusAddressed, PLUS_ADDRESS_ERROR } from '@utplace/shared'
  * Email + password via Supabase. The email is confirmed once at sign-up; after that,
  * signing in sends no email. A successful sign-in is swapped for the server's session
  * cookie (POST /auth/exchange).
+ *
+ * If Supabase's "Confirm email" setting is off, signUp() returns a session right away and
+ * we log straight in. Set VITE_EMAIL_CONFIRMATION=off at the same time to hide password
+ * reset, which needs email too.
  */
+
+const emailsEnabled = import.meta.env.VITE_EMAIL_CONFIRMATION !== 'off'
 
 type Mode = 'signin' | 'signup' | 'forgot'
 
@@ -68,12 +74,18 @@ export function LoginForm({ onLoggedIn, notice }: LoginFormProps) {
       if (mode === 'signup') {
         // The server refuses these anyway; stop here so no confirmation email goes out.
         if (isPlusAddressed(email)) throw new Error(PLUS_ADDRESS_ERROR)
-        const { error } = await supabase.auth.signUp({
+        const { data, error } = await supabase.auth.signUp({
           email,
           password,
           options: { emailRedirectTo: window.location.origin },
         })
         if (error) throw error
+        // "Confirm email" is off in Supabase: the account is already confirmed, log in.
+        if (data.session) {
+          await exchange(data.session.access_token)
+          onLoggedIn()
+          return
+        }
         setStatus({ kind: 'sent', message: `Check ${email} for a link to confirm your account.` })
         return
       }
@@ -148,12 +160,17 @@ export function LoginForm({ onLoggedIn, notice }: LoginFormProps) {
             Create account
           </button>
         )}
-        {mode !== 'forgot' && (
+        {mode !== 'forgot' && emailsEnabled && (
           <button type="button" className="link-button" onClick={() => switchMode('forgot')}>
             Forgot password?
           </button>
         )}
       </span>
+      {mode === 'signup' && !emailsEnabled && (
+        <p className="login-legal">
+          Password reset isn't available yet, so pick a password you'll remember.
+        </p>
+      )}
       {mode === 'signup' && (
         <p className="login-legal">
           By creating an account you agree to the{' '}
