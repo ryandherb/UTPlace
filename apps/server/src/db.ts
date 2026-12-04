@@ -1,5 +1,6 @@
+import { deflateSync, inflateSync } from 'node:zlib'
 import postgres from 'postgres'
-import { PIXEL_HISTORY_LIMIT, randomDisplayName, type PixelHistoryEntry, type Role } from '@utplace/shared'
+import { DEFAULT_CANVAS_HEIGHT, DEFAULT_CANVAS_WIDTH, PIXEL_HISTORY_LIMIT, randomDisplayName, type PixelHistoryEntry, type Role } from '@utplace/shared'
 import { env } from './env.ts'
 
 /**
@@ -165,8 +166,75 @@ export interface ReplayData {
   incomplete: boolean
 }
 
-/** Rebuild the canvas at a timestamp, then return the ordered events in the requested window. */
-export async function getCanvasReplay(start: Date, end: Date): Promise<ReplayData> {
+export interface CanvasSnapshot {
+  takenAt: Date
+  width: number
+  height: number
+  /** Raw packed canvas bytes (4 bits per pixel, high nibble first), as stored in Redis. */
+  data: Buffer
+}
+
+/** Save a copy of the live canvas. Stored deflated: a mostly-flat canvas compresses ~10-50x. */
+export async function insertCanvasSnapshot(width: number, height: number, data: Buffer): Promise<void> {
+  await sql`
+    insert into public.canvas_snapshots (width, height, data)
+    values (${width}, ${height}, ${deflateSync(data)})
+  `
+}
+
+/** The newest snapshot taken at or before `at`, if any. */
+export async function getSnapshotAtOrBefore(at: Date): Promise<CanvasSnapshot | null> {
+  const [row] = await sql<{ taken_at: Date; width: number; height: number; data: Buffer }[]>`
+    select taken_at, width, height, data from public.canvas_snapshots
+    where taken_at <= ${at}
+    order by taken_at desc
+    limit 1
+  `
+  if (!row) return null
+  return { takenAt: row.taken_at, width: row.width, height: row.height, data: inflateSync(row.data) }
+}
+
+/**
+ * Keep every snapshot from the last SNAPSHOT_KEEP_ALL_DAYS (replays are at most 7 days), and
+ * only the first of each day before that. Returns how many were deleted.
+ */
+export async function pruneCanvasSnapshots(): Promise<number> {
+  const result = await sql`
+    delete from public.canvas_snapshots s
+    where s.taken_at < now() - make_interval(days => ${SNAPSHOT_KEEP_ALL_DAYS})
+      and exists (
+        select 1 from public.canvas_snapshots o
+        where o.taken_at >= date_trunc('day', s.taken_at)
+          and o.taken_at < s.taken_at
+      )
+  `
+  return result.count
+}
+
+const SNAPSHOT_KEEP_ALL_DAYS = 8
+
+/**
+ * Events are replayed from slightly before the snapshot. A pixel is written to Redis just
+ * before its placed_at is taken, so an event stamped a moment before the snapshot may not be
+ * in it. Re-applying events in order is harmless: the last write to each pixel wins.
+ */
+const SNAPSHOT_OVERLAP_MS = 5_000
+
+/**
+ * Rebuild the canvas as it was at `start`, then return the ordered events in [start, end].
+ *
+ * Starts from the newest snapshot at or before `start` (falling back to a blank canvas at
+ * the beginning of history), so the work is proportional to the window, not to all history.
+ * Pass start > end to get just the state at `end` (used by the restore script).
+ */
+export async function getCanvasReplay(
+  start: Date,
+  end: Date,
+  { maxEvents = MAX_REPLAY_EVENTS }: { maxEvents?: number } = {},
+): Promise<ReplayData> {
+  const base = await getSnapshotAtOrBefore(start < end ? start : end)
+  const since = base ? new Date(base.takenAt.getTime() - SNAPSHOT_OVERLAP_MS) : new Date(0)
+
   const rows = await sql<{
     type: ReplayEvent['type']
     at: Date
@@ -185,24 +253,25 @@ export async function getCanvasReplay(start: Date, end: Date): Promise<ReplayDat
       select 'pixel'::text as type, placed_at as at, x, y,
         null::integer as x1, null::integer as y1, null::integer as x2, null::integer as y2,
         color, null::integer as width, null::integer as height, 0 as ordering
-      from public.pixel_events where placed_at <= ${end}
+      from public.pixel_events where placed_at >= ${since} and placed_at <= ${end}
       union all
       select 'region', placed_at, null, null, x1, y1, x2, y2, color, null, null, 1
-      from public.region_events where placed_at <= ${end}
+      from public.region_events where placed_at >= ${since} and placed_at <= ${end}
       union all
       select 'resize', created_at, null, null, null, null, null, null, null, width, height, 2
-      from public.canvas_resize_events where created_at <= ${end}
+      from public.canvas_resize_events where created_at >= ${since} and created_at <= ${end}
     ) history
     order by at, ordering
-    limit ${MAX_REPLAY_EVENTS + 1}
+    limit ${Number.isFinite(maxEvents) ? maxEvents + 1 : null}
   `
 
-  if (rows.length > MAX_REPLAY_EVENTS) throw new ReplayTooLargeError()
+  if (rows.length > maxEvents) throw new ReplayTooLargeError()
 
-  const firstAt = rows[0]?.at ?? null
-  let width = 500
-  let height = 500
+  const firstAt = base?.takenAt ?? rows[0]?.at ?? null
+  let width = base?.width ?? DEFAULT_CANVAS_WIDTH
+  let height = base?.height ?? DEFAULT_CANVAS_HEIGHT
   let state = Buffer.alloc(Math.ceil((width * height) / 2))
+  base?.data.copy(state, 0, 0, Math.min(base.data.length, state.length))
   const events: ReplayEvent[] = []
   for (const row of rows) {
     if (row.at >= start) {
@@ -246,12 +315,15 @@ export async function getCanvasReplay(start: Date, end: Date): Promise<ReplayDat
     state: state.toString('base64'),
     events,
     earliestEventAt: firstAt ? new Date(firstAt).toISOString() : null,
-    incomplete: true,
+    // Without a snapshot the start state is rebuilt from history alone, which misses anything
+    // from before history was recorded (or events that failed to save).
+    incomplete: !base,
   }
 }
 
 export class ReplayTooLargeError extends Error {}
 
+/** Events between the snapshot and the window's start, plus the window itself. */
 const MAX_REPLAY_EVENTS = 100_000
 const MAX_REPLAY_WINDOW_EVENTS = 20_000
 
