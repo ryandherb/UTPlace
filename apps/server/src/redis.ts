@@ -1,14 +1,23 @@
 import { Redis } from 'ioredis'
 import { env } from './env.ts'
 
-/** Main client for normal commands (GET, SET, BITFIELD, PUBLISH, ...). */
-export const redis = new Redis(env.REDIS_URL)
+/**
+ * Main client for normal commands (GET, SET, BITFIELD, PUBLISH, ...).
+ *
+ * While Redis is unreachable, commands fail after a couple of retries / 5 s instead of
+ * queueing forever, so requests (and /health) return an error rather than hang.
+ */
+export const redis = new Redis(env.REDIS_URL, {
+  connectTimeout: 5_000,
+  commandTimeout: 5_000,
+  maxRetriesPerRequest: 2,
+})
 
 /**
  * A connection in SUBSCRIBE mode can't run other commands,
- * so pub/sub gets its own dedicated client.
+ * so pub/sub gets its own dedicated client. (No command timeout: it only subscribes.)
  */
-export const subscriber = new Redis(env.REDIS_URL)
+export const subscriber = new Redis(env.REDIS_URL, { connectTimeout: 5_000 })
 
 /** Redis key names, kept in one place so they're easy to find. */
 export const keys = {
@@ -19,6 +28,8 @@ export const keys = {
   canvasResizing: 'canvas:resizing',
   cooldown: (userId: string) => `cooldown:${userId}`,
   session: (sessionId: string) => `session:${sessionId}`,
+  /** Sorted set of a user's session ids, scored by creation time (caps sessions per user). */
+  userSessions: (userId: string) => `user-sessions:${userId}`,
   /** Pub/sub channel that carries pixel updates between server instances. */
   pixelChannel: 'pixels',
   /** Sorted set of open WebSocket connections, scored by last heartbeat (see presence.ts). */
@@ -45,4 +56,6 @@ export const keys = {
   chatReported: (reporterId: string, messageId: string) => `chat:reported:${reporterId}:${messageId}`,
   /** Present (with a TTL) after a (user, IP, browser) sighting is written; throttles the writes. */
   sighting: (userId: string, digest: string) => `sighting:${userId}:${digest}`,
+  /** Held briefly by whichever instance is writing the periodic canvas snapshot. */
+  snapshotLock: 'canvas:snapshot-lock',
 } as const
