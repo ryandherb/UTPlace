@@ -10,7 +10,7 @@ A campus-only take on r/place: a shared pixel canvas where signed-in students pl
 | Backend | Fastify + WebSockets (Node/TS) | `apps/server` |
 | Data | Redis (canvas bitfield, cooldowns, sessions, pub/sub) | `docker-compose.yml` |
 | Accounts | Supabase Auth (email + password, confirm once) | Supabase dashboard |
-| History | Supabase Postgres (`profiles`, `pixel_events`, `region_events`) | `supabase/migrations` |
+| History | Supabase Postgres (`profiles`, `pixel_events`, `region_events`, `canvas_snapshots`) | `supabase/migrations` |
 | Shared types | constants, palette, zod schemas | `packages/shared` |
 
 ## How it works
@@ -33,6 +33,9 @@ Browser (React)                     Server (Fastify)                       Redis
 - **Pixel hover:** hovering the board shows the pixel's coordinates. For admins it also calls `GET /api/admin/pixel?x=&y=` after the cursor rests for 250 ms. That returns the last 5 placements at that spot, with email or display name and time, merged from `pixel_events` and `region_events` (admin fills are recorded there so an overwritten placer isn't blamed). Results are cached in the browser and dropped when a live update touches that pixel. Note: the base `profiles` and `pixel_events` tables were created in the Supabase dashboard and aren't in `supabase/migrations` yet.
 - **Abuse checks (botting, alternate accounts):** sign-up refuses `+tag` addresses (`eid+x@…` reaches the same inbox, so it would allow unlimited accounts). Signed-in requests record the account's IP and user agent in `client_sightings`, at most once an hour per combination (throttled in Redis), and rows are deleted 90 days after they were last seen. Admin panel → **Suspicious accounts** (`GET /api/admin/suspicious`, `apps/server/src/abuse.ts`) lists accounts with long runs of placements right as the cooldown ends, or placements in 16+ hours of one day, and IPs shared by 2–8 accounts (busier IPs are campus Wi-Fi). These are leads for a person to review; nothing is banned automatically. In production set `TRUST_PROXY` to the number of proxies in front of the server, or every IP will be the proxy's.
 - **Live updates go through Redis pub/sub**, so you can run more than one server process later without changing anything.
+- **Rate limits:** every HTTP route has a generous per-IP limit (600/min), and abusable routes have tighter ones: sign-in exchange, renames, reports and history replays (`apps/server/src/rateLimit.ts`). Counters live in Redis, so they're shared across instances. Each user can hold at most 5 sessions; signing in on a 6th device logs out the oldest.
+- **WebSocket limits** (`apps/server/src/ws.ts`): in production, only pages from `APP_URL` may open a socket. Each IP may hold `WS_MAX_PER_IP` sockets. A client sending frames too fast is disconnected, repeated chat joins are ignored, and clients that stop reading are dropped. The server pings every socket every 30 s and closes the ones that don't answer, so the online count doesn't fill up with dead connections.
+- **Canvas snapshots:** every `SNAPSHOT_INTERVAL_MINUTES` the server saves a compressed copy of the canvas to `canvas_snapshots` in Postgres (`apps/server/src/snapshots.ts`). History replays start from the nearest snapshot, so they stay fast however long the canvas has been running. Snapshots from the last 8 days are all kept; older days keep only their first.
 
 ## Getting started
 
@@ -51,10 +54,60 @@ Database (one time): run `supabase/migrations/*.sql` in the Supabase SQL editor 
 Check it's alive:
 
 ```bash
-curl localhost:3001/health               # {"ok":true,"redis":"PONG","postgres":"ok"}
+curl localhost:3001/health               # {"ok":true,"redis":"ok","postgres":"ok"} (503 if either is down)
 ```
 
 Open http://localhost:5173. The browser console should log `ws: {type: 'hello', ...}`.
+
+## Production
+
+The server refuses to start with `NODE_ENV=production` unless `SESSION_SECRET` is set to something other than the dev default and `APP_URL` is set. It logs a warning if `TRUST_PROXY=0`. Behind Caddy or nginx that must be `1`, or every visitor shares the proxy's IP and one rate-limit bucket.
+
+**Security headers:** import `deploy/security-headers.caddy` in the Caddy site block that serves the web app. It sets HSTS, a CSP, and blocks framing, so the page can't be embedded to trick people into clicking (clickjacking). Fill in your Supabase host first.
+
+**Backups and restoring the canvas:** the live canvas exists only in Redis. Keep these three layers:
+
+1. Redis AOF (`--appendonly yes` in `docker-compose.yml`) survives restarts.
+2. The hourly snapshots in Postgres (above) survive losing Redis entirely.
+3. A nightly off-box copy of Redis itself, for example from cron on the VPS:
+
+   ```bash
+   # 4am daily: dump Redis and keep 14 days of copies (sync /var/backups/utplace off the box too)
+   0 4 * * * cd /path/to/UTPlace && docker compose exec -T redis redis-cli --rdb /data/backup.rdb && docker compose cp redis:/data/backup.rdb /var/backups/utplace/redis-$(date +\%F).rdb && find /var/backups/utplace -name 'redis-*.rdb' -mtime +14 -delete
+   ```
+
+If Redis loses the canvas, rebuild it from the latest snapshot plus the pixel events since then:
+
+```bash
+npm run restore-canvas -w @utplace/server                      # dry run
+npm run restore-canvas -w @utplace/server -- --yes             # write it (refuses if a canvas already exists)
+npm run restore-canvas -w @utplace/server -- --yes --force --at 2026-12-01T18:00:00Z   # roll back to a time
+```
+
+Connected clients reload the board automatically.
+
+## In development
+
+These are planned but not built yet.
+
+**Moderation tools**
+- **Report queue:** `GET /api/admin/reports` plus a resolve action, and a Reports tab in the admin panel. It shows the reported message text (copied into the report row when it's filed, since Redis keeps messages for only an hour) with dismiss, mute and ban buttons. Needs `status`, `resolved_by`, `resolved_at` and `message_text` columns on `reports`.
+- **Ban, unban and roles from the admin panel:** look up a user by email or display name. Banning logs them out everywhere (`destroyAllSessions` in `apps/server/src/auth.ts` already exists for this), closes their open sockets on every instance through a Redis `kick` message, and mutes chat. Roles can be changed from the panel, and only the owner can grant admin. Optionally, revert all of a user's pixels to the colours that were there before.
+- **Moderation log:** a `mod_actions` table recording who muted, deleted, banned, filled, resized or changed roles, and when, shown read-only in the admin panel.
+- **Commit the database schema:** dump the Supabase schema to `supabase/schema.sql`, including the indexes the queries rely on: `pixel_events(x, y, placed_at desc)`, `pixel_events(user_id, placed_at)`, and a unique index on `lower(display_name)`, which closes the rename race noted in `db.ts`.
+
+**Quality of life**
+- **Lighter canvas download:** gzip `/api/canvas` (Caddy `encode` or `@fastify/compress`), add an ETag so unchanged boards return 304, and make the first reconnect wait 1–3 s with jitter to spread out the wave of reconnects after a deploy.
+- **No missed pixels at load:** open the socket first, hold incoming pixel messages until `GET /api/canvas` returns, then apply them.
+- **Clean chat text and display names:** strip zero-width, control and bidi-override characters and apply NFKC in the shared zod schemas. Limit display names to ASCII letters, digits and `_`, which stops look-alike names such as a Cyrillic "аdmin".
+- **Shareable links:** keep `?x=&y=&zoom=` in the URL as you pan, plus a "copy link to this spot" button.
+- **Small fixes:**
+  - If the live broadcast fails after a pixel is written, log it instead of returning 500.
+  - Clamp a negative PTTL in `cooldown.ts`.
+  - Route `console.error` in `chat.ts` through the logger.
+  - Pin Node with `engines` and `.nvmrc`.
+  - Fix the existing ESLint errors in `apps/web`.
+- **Extras:** a leaderboard, an optional browser notification when your cooldown ends, and a GitHub Actions workflow running `typecheck` and `lint`.
 
 ## Scripts (root)
 
