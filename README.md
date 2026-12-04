@@ -56,10 +56,6 @@ curl localhost:3001/health               # {"ok":true,"redis":"PONG","postgres":
 
 Open http://localhost:5173. The browser console should log `ws: {type: 'hello', ...}`.
 
-## What needs to be done
-
-1. **Deploy** (see below).
-
 ## Scripts (root)
 
 | Command | Does |
