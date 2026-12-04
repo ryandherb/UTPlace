@@ -14,6 +14,8 @@ declare module 'fastify' {
 
 export const SESSION_COOKIE = 'utplace_session'
 export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
+/** Logging in on a 6th device/browser logs out the oldest one. */
+const MAX_SESSIONS_PER_USER = 5
 
 export interface User {
   /** Supabase auth user id (UUID). */
@@ -39,8 +41,37 @@ export function isAllowedEmail(email: string): boolean {
  */
 export async function createSession(user: User): Promise<string> {
   const sessionId = randomToken();
-  await redis.set(keys.session(sessionId), JSON.stringify(user), 'EX', SESSION_TTL_SECONDS);
+  const listKey = keys.userSessions(user.id);
+  const now = Date.now();
+  const results = await redis
+    .multi()
+    .set(keys.session(sessionId), JSON.stringify(user), 'EX', SESSION_TTL_SECONDS)
+    .zadd(listKey, now, sessionId)
+    // Forget entries whose session has expired on its own.
+    .zremrangebyscore(listKey, '-inf', now - SESSION_TTL_SECONDS * 1000)
+    .expire(listKey, SESSION_TTL_SECONDS)
+    .zrange(listKey, 0, -(MAX_SESSIONS_PER_USER + 1))
+    .exec();
+
+  // Over the cap: the oldest sessions are logged out, so one token can't mint unlimited sessions.
+  const evicted = (results?.[4]?.[1] as string[] | undefined) ?? [];
+  if (evicted.length > 0) {
+    await redis
+      .multi()
+      .del(...evicted.map((id) => keys.session(id)))
+      .zrem(listKey, ...evicted)
+      .exec();
+  }
   return sessionId;
+}
+
+/** Log a user out everywhere (e.g. when banning them). */
+export async function destroyAllSessions(userId: string): Promise<void> {
+  const listKey = keys.userSessions(userId);
+  const ids = await redis.zrange(listKey, 0, -1);
+  const tx = redis.multi().del(listKey);
+  if (ids.length > 0) tx.del(...ids.map((id) => keys.session(id)));
+  await tx.exec();
 }
 
 /**
@@ -94,5 +125,8 @@ export function requireRole(min: Role): preHandlerAsyncHookHandler {
 }
 
 export async function destroySession(sessionId: string): Promise<void> {
-  await redis.del(keys.session(sessionId)); 
+  const json = await redis.get(keys.session(sessionId));
+  const tx = redis.multi().del(keys.session(sessionId));
+  if (json) tx.zrem(keys.userSessions((JSON.parse(json) as User).id), sessionId);
+  await tx.exec();
 }
