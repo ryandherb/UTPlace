@@ -3,6 +3,7 @@ import { CANVAS_HEIGHT_HEADER, CANVAS_WIDTH_HEADER } from '@utplace/shared'
 import { getCanvas } from '../canvas'
 import { CanvasHistoryQuery } from '@utplace/shared'
 import { getCanvasReplay, ReplayTooLargeError } from '../db'
+import { limits } from '../rateLimit'
 
 /**
  * GET /api/canvas: the full canvas as raw bytes (4 bits per pixel, row-major),
@@ -18,7 +19,7 @@ export async function canvasRoutes(app: FastifyInstance) {
     return reply.send(buffer);
   });
 
-  app.get('/api/canvas/history', async (req, reply) => {
+  app.get('/api/canvas/history', { config: { rateLimit: limits.history } }, async (req, reply) => {
     const parsed = CanvasHistoryQuery.safeParse(req.query)
     if (!parsed.success) return reply.code(400).send({ error: 'Invalid history range.' })
     const { start, end } = parsed.data

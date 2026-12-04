@@ -7,10 +7,12 @@
     "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
     "start": "tsx --env-file-if-exists=.env src/index.ts",
     "typecheck": "tsc --noEmit -p .",
-    "build": "tsc --noEmit -p ."
+    "build": "tsc --noEmit -p .",
+    "restore-canvas": "tsx --env-file-if-exists=.env src/scripts/restore-canvas.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",
+    "@fastify/rate-limit": "^11.3.0",
     "@fastify/websocket": "^11.0.2",
     "@supabase/supabase-js": "^2.49.0",
     "@utplace/shared": "*",

@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import { DisplayNameBody, ExchangeBody, isPlusAddressed, MeResponse, PLUS_ADDRESS_ERROR, type DisplayNameResponse } from '@utplace/shared'
 import { createSession, destroySession, getSessionUser, isAllowedEmail, SESSION_COOKIE, SESSION_TTL_SECONDS } from '../auth'
 import { isProd } from '../env'
+import { limits } from '../rateLimit'
 import { getNextPlaceAt } from '../cooldown'
 import { supabase } from '../supabase'
 import { Profanity } from '@2toad/profanity'
@@ -20,7 +21,7 @@ const profanity = new Profanity({ wholeWord: false })
  *   3. POST /auth/logout                 → clears session
  */
 export async function authRoutes(app: FastifyInstance) {
-  app.post('/auth/exchange', async (req, reply) => {
+  app.post('/auth/exchange', { config: { rateLimit: limits.authExchange } }, async (req, reply) => {
     const parsed = ExchangeBody.safeParse(req.body)
     if (!parsed.success) return reply.code(400).send({ error: 'Missing access token' })
 
@@ -75,7 +76,7 @@ export async function authRoutes(app: FastifyInstance) {
     return { user: { ...session, displayName }, nextPlaceAt } satisfies MeResponse;
   })
 
-  app.put('/api/me/display-name', async (req, reply) => {
+  app.put('/api/me/display-name', { config: { rateLimit: limits.displayName } }, async (req, reply) => {
     const user = await getSessionUser(req);
     if (!user) return reply.code(401).send({ error: 'Not logged in' });
 
