@@ -33,8 +33,16 @@ export const keys = {
   chatMute: (userId: string) => `chat:mute:${userId}`,
   /** Counter of messages sent in the current rate-limit window. */
   chatRate: (userId: string) => `chat:rate:${userId}`,
+  /** Present while a user may not repeat this (normalized, hashed) message. */
+  chatDuplicate: (userId: string, digest: string) => `chat:dup:${userId}:${digest}`,
+  /** Counter of spam strikes in the current strike window. */
+  chatStrikes: (userId: string) => `chat:strikes:${userId}`,
   /** Who wrote a chat message, kept briefly so mods can mute by message. */
   chatMsgAuthor: (messageId: string) => `chat:msg:${messageId}`,
+  /** What a chat message said (uncensored), kept as long as its author so a report can quote it. */
+  chatMsgText: (messageId: string) => `chat:msg-text:${messageId}`,
+  /** Present once a user has reported a message, so the same report isn't filed twice. */
+  chatReported: (reporterId: string, messageId: string) => `chat:reported:${reporterId}:${messageId}`,
   /** Present (with a TTL) after a (user, IP, browser) sighting is written; throttles the writes. */
   sighting: (userId: string, digest: string) => `sighting:${userId}:${digest}`,
 } as const

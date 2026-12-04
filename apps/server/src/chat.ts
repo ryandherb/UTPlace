@@ -1,9 +1,13 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { WebSocket } from 'ws'
 import { Profanity } from '@2toad/profanity'
 import {
+  CHAT_DUPLICATE_WINDOW_SECONDS,
   CHAT_RATE_LIMIT_COUNT,
   CHAT_RATE_LIMIT_WINDOW_SECONDS,
+  CHAT_SPAM_MUTE_MINUTES,
+  CHAT_SPAM_STRIKE_WINDOW_SECONDS,
+  CHAT_SPAM_STRIKES,
   hasRole,
   publicName,
   type ChatBadge,
@@ -15,6 +19,7 @@ import { getAccess, getProfiles } from './db.ts'
 import { env } from './env.ts'
 import { createPresenceSet } from './presence.ts'
 import { keys, redis } from './redis.ts'
+import { reportUser } from './abuse.ts'
 
 /**
  * One global, IRC-style chat channel.
@@ -34,6 +39,38 @@ const profanity = new Profanity({ wholeWord: true })
 
 const members = createPresenceSet(keys.chatMembers)
 
+/**
+ * What counts as "the same message" for the duplicate check: case, punctuation, spacing and
+ * stretched letters ("hiiii!!" vs "hi") are ignored. Messages with no letters or digits
+ * (emoji only) are compared as typed.
+ */
+function spamDigest(text: string): string {
+  const letters = text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '')
+    .replace(/(.)\1+/gu, '$1')
+  return createHash('sha1').update(letters || text.trim()).digest('base64url')
+}
+
+/**
+ * Record a spam strike. On the last allowed strike, mute the user (unless staff) and file an
+ * automatic report. Returns the mute's end time if this strike muted them.
+ */
+async function addSpamStrike(userId: string, role: Role, why: string, text: string): Promise<number | null> {
+  const key = keys.chatStrikes(userId)
+  const results = await redis.multi().incr(key).expire(key, CHAT_SPAM_STRIKE_WINDOW_SECONDS, 'NX').exec()
+  const strikes = Number(results?.[0]?.[1] ?? 0)
+  if (strikes < CHAT_SPAM_STRIKES || hasRole(role, 'mod')) return null
+
+  await redis.multi().set(keys.chatMute(userId), '1', 'EX', CHAT_SPAM_MUTE_MINUTES * 60).del(key).exec()
+  reportUser(
+    userId,
+    true,
+    `Auto-muted ${CHAT_SPAM_MUTE_MINUTES} min by the spam filter (${why}). Last message: "${text}"`,
+  ).catch((err) => console.error('Failed to auto-report user', userId, err))
+  return Date.now() + CHAT_SPAM_MUTE_MINUTES * 60_000
+}
+
 type Joined = {
   member: string
   user: User | null
@@ -51,7 +88,7 @@ const joined = new Map<WebSocket, Joined>()
 const queues = new WeakMap<WebSocket, Promise<void>>()
 function serialize(socket: WebSocket, task: () => Promise<void>): Promise<void> {
   const next = (queues.get(socket) ?? Promise.resolve()).then(task)
-  const settled = next.catch(() => {})
+  const settled = next.catch(() => { })
   queues.set(socket, settled)
   return next
 }
@@ -156,13 +193,38 @@ export function sendChat(socket: WebSocket, text: string): Promise<void> {
       .exec()
     const count = Number(results?.[0]?.[1] ?? 0)
     const windowMs = Number(results?.[2]?.[1] ?? 0)
+    const role = access?.role ?? 'user'
     if (count > CHAT_RATE_LIMIT_COUNT) {
+      const mutedUntil = await addSpamStrike(user.id, role, 'sending too fast', text)
+      if (mutedUntil) return sendTo(socket, { type: 'chat-error', reason: 'muted', until: mutedUntil })
       return sendTo(socket, { type: 'chat-error', reason: 'rate-limited', until: Date.now() + windowMs })
     }
 
+    // Duplicate check: the first send claims the digest for the window; a repeat finds it taken.
+    const fresh = await redis.set(
+      keys.chatDuplicate(user.id, spamDigest(text)), '1', 'EX', CHAT_DUPLICATE_WINDOW_SECONDS, 'NX',
+    )
+    if (fresh !== 'OK') {
+      const mutedUntil = await addSpamStrike(user.id, role, 'repeating messages', text)
+      if (mutedUntil) return sendTo(socket, { type: 'chat-error', reason: 'muted', until: mutedUntil })
+      return sendTo(socket, { type: 'chat-error', reason: 'duplicate' })
+    }
+
     const id = randomUUID()
-    await redis.set(keys.chatMsgAuthor(id), user.id, 'EX', MESSAGE_AUTHOR_TTL_SECONDS)
-    const badge = badgeFor(user.id, access?.role ?? 'user')
+    await redis
+      .multi()
+      .set(keys.chatMsgAuthor(id), user.id, 'EX', MESSAGE_AUTHOR_TTL_SECONDS)
+      .set(keys.chatMsgText(id), text, 'EX', MESSAGE_AUTHOR_TTL_SECONDS)
+      .exec()
+    const badge = badgeFor(user.id, role)
+
+    // Report in the background: a failed insert must not stop the (censored) message going out.
+    if (profanity.exists(text)) {
+      reportUser(user.id, true, `Auto-reported by the profanity filter for message: "${text}"`).catch((err) =>
+        console.error('Failed to auto-report user', user.id, err),
+      )
+    }
+
     await publish({ type: 'chat-message', id, name, badge, text: profanity.censor(text), sentAt: Date.now() })
   })
 }
@@ -170,6 +232,27 @@ export function sendChat(socket: WebSocket, text: string): Promise<void> {
 /** Remove a message for everyone in the channel. */
 export async function publishChatDelete(id: string): Promise<void> {
   await publish({ type: 'chat-delete', id })
+}
+
+export type ReportResult = 'ok' | 'unknown-message' | 'own-message' | 'already-reported'
+
+/** File a manual report against the author of a message, on behalf of `reporterId`. */
+export async function reportMessage(messageId: string, reporterId: string): Promise<ReportResult> {
+  const [authorId, text] = await redis.mget(keys.chatMsgAuthor(messageId), keys.chatMsgText(messageId))
+  if (!authorId) return 'unknown-message'
+  if (authorId === reporterId) return 'own-message'
+  const fresh = await redis.set(
+    keys.chatReported(reporterId, messageId), '1', 'EX', MESSAGE_AUTHOR_TTL_SECONDS, 'NX',
+  )
+  if (fresh !== 'OK') return 'already-reported'
+  try {
+    await reportUser(authorId, false, `Reported by user ${reporterId} for message: "${text ?? '(text expired)'}"`)
+  } catch (err) {
+    // Let them try again if the insert failed.
+    await redis.del(keys.chatReported(reporterId, messageId))
+    throw err
+  }
+  return 'ok'
 }
 
 export type MuteResult = 'ok' | 'unknown-message' | 'not-allowed'

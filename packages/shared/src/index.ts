@@ -369,6 +369,18 @@ export const CHAT_MESSAGE_MAX_LENGTH = 300
 export const CHAT_RATE_LIMIT_COUNT = 5
 export const CHAT_RATE_LIMIT_WINDOW_SECONDS = 10
 
+/** A message matching one the same user sent this recently (after normalizing) is rejected. */
+export const CHAT_DUPLICATE_WINDOW_SECONDS = 30
+
+/**
+ * Spam strikes: each rejected send (rate-limited or duplicate) is a strike. CHAT_SPAM_STRIKES
+ * within CHAT_SPAM_STRIKE_WINDOW_SECONDS mutes the user for CHAT_SPAM_MUTE_MINUTES and files
+ * an automatic report. Mods and admins are never auto-muted.
+ */
+export const CHAT_SPAM_STRIKES = 3
+export const CHAT_SPAM_STRIKE_WINDOW_SECONDS = 5 * 60
+export const CHAT_SPAM_MUTE_MINUTES = 5
+
 /** Longest mute a mod can hand out (24 hours). */
 export const CHAT_MUTE_MAX_MINUTES = 24 * 60
 
@@ -388,7 +400,7 @@ export const ChatMuteBody = z.object({
 })
 export type ChatMuteBody = z.infer<typeof ChatMuteBody>
 
-export const CHAT_ERROR_REASONS = ['not-logged-in', 'banned', 'muted', 'rate-limited', 'invalid'] as const
+export const CHAT_ERROR_REASONS = ['not-logged-in', 'banned', 'muted', 'rate-limited', 'duplicate', 'invalid'] as const
 
 /**
  * Badge shown next to a name in chat. `owner` is the site owner (set by the server's
@@ -397,6 +409,22 @@ export const CHAT_ERROR_REASONS = ['not-logged-in', 'banned', 'muted', 'rate-lim
 export const CHAT_BADGES = ['owner', 'admin', 'mod'] as const
 export const ChatBadge = z.enum(CHAT_BADGES)
 export type ChatBadge = z.infer<typeof ChatBadge>
+
+// ---------------------------------------------------------------------------
+// Reports: Reporting feature for users. Can be both automatic reporting through
+// profanity filter on chat messages, or manual chat reporting
+// ---------------------------------------------------------------------------
+
+/**
+ * POST /api/chat/report: a signed-in user reports a chat message. It goes by message id,
+ * like mutes, so user ids never reach clients; the server looks up the author and always
+ * files it as a manual (non-automatic) report.
+ */
+export const ChatReportBody = z.object({
+  messageId: z.string().uuid(),
+})
+export type ChatReportBody = z.infer<typeof ChatReportBody>
+
 
 // ---------------------------------------------------------------------------
 // WebSocket messages (client -> server)

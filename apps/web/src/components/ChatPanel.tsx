@@ -1,6 +1,6 @@
 import { type FormEvent, useLayoutEffect, useRef, useState } from 'react'
 import { CHAT_MESSAGE_MAX_LENGTH, type ChatBadge } from '@utplace/shared'
-import { deleteChatMessage, muteChatAuthor } from '../lib/api.ts'
+import { deleteChatMessage, muteChatAuthor, reportChatMessage } from '../lib/api.ts'
 import type { ChatLine, ChatState } from '../lib/chat.ts'
 
 const MUTE_OPTIONS = [
@@ -31,6 +31,8 @@ function errorText(error: NonNullable<ChatState['error']>): string {
       const secs = error.until ? Math.max(1, Math.ceil((error.until - Date.now()) / 1000)) : null
       return secs ? `Slow down. Try again in ${secs}s.` : 'Slow down.'
     }
+    case 'duplicate':
+      return 'You just said that.'
     case 'invalid':
       return "Couldn't send that message."
   }
@@ -55,6 +57,8 @@ type ChatPanelProps = {
 export function ChatPanel({ state, canSend, isMod, onSend, onClearError, onClose }: ChatPanelProps) {
   const [draft, setDraft] = useState('')
   const [modError, setModError] = useState<string | null>(null)
+  /** Messages this tab has reported, so their button can show it's done. */
+  const [reported, setReported] = useState<ReadonlySet<string>>(new Set())
   const logRef = useRef<HTMLOListElement>(null)
   const stickToBottom = useRef(true)
 
@@ -87,6 +91,14 @@ export function ChatPanel({ state, canSend, isMod, onSend, onClearError, onClose
     }
   }
 
+  function report(line: Extract<ChatLine, { kind: 'message' }>) {
+    if (!window.confirm(`Report this message from ${line.name} to the moderators?`)) return
+    moderate(async () => {
+      await reportChatMessage({ messageId: line.id })
+      setReported((prev) => new Set(prev).add(line.id))
+    })
+  }
+
   function renderLine(line: ChatLine) {
     if (line.kind === 'notice') {
       return (
@@ -106,21 +118,35 @@ export function ChatPanel({ state, canSend, isMod, onSend, onClearError, onClose
           </>
         )}
         <span className="chat-name">&lt;{line.name}&gt;</span> <span className="chat-text">{line.text}</span>
-        {isMod && (
+        {(canSend || isMod) && (
           <span className="chat-mod">
-            <button type="button" onClick={() => moderate(() => deleteChatMessage({ id: line.id }))}>
-              delete
-            </button>
-            {MUTE_OPTIONS.map((opt) => (
+            {canSend && (
               <button
-                key={opt.label}
                 type="button"
-                title={`Mute ${line.name} for ${opt.label}`}
-                onClick={() => moderate(() => muteChatAuthor({ messageId: line.id, minutes: opt.minutes }))}
+                title={`Report ${line.name}'s message to the moderators`}
+                disabled={reported.has(line.id)}
+                onClick={() => report(line)}
               >
-                mute {opt.label}
+                {reported.has(line.id) ? 'reported' : 'report'}
               </button>
-            ))}
+            )}
+            {isMod && (
+              <>
+                <button type="button" onClick={() => moderate(() => deleteChatMessage({ id: line.id }))}>
+                  delete
+                </button>
+                {MUTE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    title={`Mute ${line.name} for ${opt.label}`}
+                    onClick={() => moderate(() => muteChatAuthor({ messageId: line.id, minutes: opt.minutes }))}
+                  >
+                    mute {opt.label}
+                  </button>
+                ))}
+              </>
+            )}
           </span>
         )}
       </li>
