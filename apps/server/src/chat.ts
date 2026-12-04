@@ -20,6 +20,7 @@ import { env } from './env.ts'
 import { createPresenceSet } from './presence.ts'
 import { keys, redis } from './redis.ts'
 import { reportUser } from './abuse.ts'
+import { safeSend } from './socketSend.ts'
 
 /**
  * One global, IRC-style chat channel.
@@ -56,11 +57,14 @@ function spamDigest(text: string): string {
  * Record a spam strike. On the last allowed strike, mute the user (unless staff) and file an
  * automatic report. Returns the mute's end time if this strike muted them.
  */
-async function addSpamStrike(userId: string, role: Role, why: string, text: string): Promise<number | null> {
+async function addSpamStrike(
+  userId: string, getRole: () => Promise<Role>, why: string, text: string,
+): Promise<number | null> {
   const key = keys.chatStrikes(userId)
   const results = await redis.multi().incr(key).expire(key, CHAT_SPAM_STRIKE_WINDOW_SECONDS, 'NX').exec()
   const strikes = Number(results?.[0]?.[1] ?? 0)
-  if (strikes < CHAT_SPAM_STRIKES || hasRole(role, 'mod')) return null
+  // The role (a Postgres read) is only looked up once a mute is actually on the table.
+  if (strikes < CHAT_SPAM_STRIKES || hasRole(await getRole(), 'mod')) return null
 
   await redis.multi().set(keys.chatMute(userId), '1', 'EX', CHAT_SPAM_MUTE_MINUTES * 60).del(key).exec()
   reportUser(
@@ -86,15 +90,22 @@ const joined = new Map<WebSocket, Joined>()
  * join-then-leave (or a close mid-join) can't leave a stale member behind.
  */
 const queues = new WeakMap<WebSocket, Promise<void>>()
+/** Tasks waiting per socket. A client can't queue more than this; extra sends are dropped. */
+const pending = new WeakMap<WebSocket, number>()
+const MAX_PENDING = 10
+
 function serialize(socket: WebSocket, task: () => Promise<void>): Promise<void> {
-  const next = (queues.get(socket) ?? Promise.resolve()).then(task)
+  pending.set(socket, (pending.get(socket) ?? 0) + 1)
+  const next = (queues.get(socket) ?? Promise.resolve())
+    .then(task)
+    .finally(() => pending.set(socket, (pending.get(socket) ?? 1) - 1))
   const settled = next.catch(() => { })
   queues.set(socket, settled)
   return next
 }
 
 function sendTo(socket: WebSocket, msg: ServerMessage) {
-  if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(msg))
+  safeSend(socket, JSON.stringify(msg))
 }
 
 async function publish(msg: ServerMessage) {
@@ -128,9 +139,7 @@ async function memberList(): Promise<{ members: string[]; lurkers: number }> {
 
 /** Called by ws.ts for every message on the chat pub/sub channel. */
 export function deliverChat(data: string) {
-  for (const socket of joined.keys()) {
-    if (socket.readyState === socket.OPEN) socket.send(data)
-  }
+  for (const socket of joined.keys()) safeSend(socket, data)
 }
 
 export function joinChat(socket: WebSocket, user: User | null): Promise<void> {
@@ -168,21 +177,15 @@ export function leaveChat(socket: WebSocket): Promise<void> {
 }
 
 export function sendChat(socket: WebSocket, text: string): Promise<void> {
+  if ((pending.get(socket) ?? 0) >= MAX_PENDING) return Promise.resolve()
   return serialize(socket, async () => {
     const entry = joined.get(socket)
     if (!entry) return sendTo(socket, { type: 'chat-error', reason: 'invalid' })
     const { user, name } = entry
     if (!user || !name) return sendTo(socket, { type: 'chat-error', reason: 'not-logged-in' })
 
-    // Sessions last 30 days, so bans (and the role behind the badge) are read on every send.
-    const access = await getAccess(user.id)
-    if (access?.banned) return sendTo(socket, { type: 'chat-error', reason: 'banned' })
-
-    const muteMs = await redis.pttl(keys.chatMute(user.id))
-    if (muteMs > 0) {
-      return sendTo(socket, { type: 'chat-error', reason: 'muted', until: Date.now() + muteMs })
-    }
-
+    // Rate limit and mute checks come first and only touch Redis, so a flood of messages
+    // doesn't turn into a flood of Postgres queries.
     // Fixed window: the first message starts it, the counter resets when it expires.
     const rateKey = keys.chatRate(user.id)
     const results = await redis
@@ -193,19 +196,30 @@ export function sendChat(socket: WebSocket, text: string): Promise<void> {
       .exec()
     const count = Number(results?.[0]?.[1] ?? 0)
     const windowMs = Number(results?.[2]?.[1] ?? 0)
-    const role = access?.role ?? 'user'
+
+    const muteMs = await redis.pttl(keys.chatMute(user.id))
+    if (muteMs > 0) {
+      return sendTo(socket, { type: 'chat-error', reason: 'muted', until: Date.now() + muteMs })
+    }
+
+    const roleOf = async () => (await getAccess(user.id))?.role ?? 'user'
     if (count > CHAT_RATE_LIMIT_COUNT) {
-      const mutedUntil = await addSpamStrike(user.id, role, 'sending too fast', text)
+      const mutedUntil = await addSpamStrike(user.id, roleOf, 'sending too fast', text)
       if (mutedUntil) return sendTo(socket, { type: 'chat-error', reason: 'muted', until: mutedUntil })
       return sendTo(socket, { type: 'chat-error', reason: 'rate-limited', until: Date.now() + windowMs })
     }
+
+    // Sessions last 30 days, so bans (and the role behind the badge) are read on every send.
+    const access = await getAccess(user.id)
+    if (access?.banned) return sendTo(socket, { type: 'chat-error', reason: 'banned' })
+    const role = access?.role ?? 'user'
 
     // Duplicate check: the first send claims the digest for the window; a repeat finds it taken.
     const fresh = await redis.set(
       keys.chatDuplicate(user.id, spamDigest(text)), '1', 'EX', CHAT_DUPLICATE_WINDOW_SECONDS, 'NX',
     )
     if (fresh !== 'OK') {
-      const mutedUntil = await addSpamStrike(user.id, role, 'repeating messages', text)
+      const mutedUntil = await addSpamStrike(user.id, async () => role, 'repeating messages', text)
       if (mutedUntil) return sendTo(socket, { type: 'chat-error', reason: 'muted', until: mutedUntil })
       return sendTo(socket, { type: 'chat-error', reason: 'duplicate' })
     }

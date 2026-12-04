@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify'
 import type { WebSocket } from 'ws'
 import { ANNOUNCEMENT_TTL_SECONDS, ClientMessage, type ServerMessage } from '@utplace/shared'
+import { appOrigin, env, isProd } from './env.ts'
+import { safeSend } from './socketSend.ts'
 import { keys, redis, subscriber } from './redis.ts'
 import { getSessionUser } from './auth.ts'
 import { addConnection, getPresence, onlineCount, removeConnection, startPresenceHeartbeat } from './presence.ts'
@@ -20,10 +22,22 @@ import { deliverChat, joinChat, leaveChat, sendChat, startChatHeartbeat } from '
 const sockets = new Set<WebSocket>()
 
 function sendToAll(data: string) {
-  for (const socket of sockets) {
-    if (socket.readyState === socket.OPEN) socket.send(data)
-  }
+  for (const socket of sockets) safeSend(socket, data)
 }
+
+/** Sockets are pinged this often; one that hasn't answered the previous ping is dropped. */
+const PING_INTERVAL_MS = 30_000
+const alive = new WeakSet<WebSocket>()
+
+/** Frames a client may send: a burst of FRAME_BURST, refilled at FRAME_RATE per second. */
+const FRAME_BURST = 20
+const FRAME_RATE = 5
+/** chat-join allowed per socket in JOIN_WINDOW_MS; more are ignored (stops join/part spam). */
+const MAX_JOINS_PER_WINDOW = 6
+const JOIN_WINDOW_MS = 60_000
+
+/** Open sockets per client IP on this instance. */
+const perIp = new Map<string, number>()
 
 /** Joins and leaves within this window are batched into one 'online' broadcast. */
 const ONLINE_BROADCAST_DELAY_MS = 2_000
@@ -94,14 +108,52 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
     (err) => app.log.error(err, 'Presence heartbeat failed'),
   )
   const stopChatHeartbeat = startChatHeartbeat((err) => app.log.error(err, 'Chat heartbeat failed'))
+  // Browsers answer pings automatically. Half-open connections (laptop lid closed, phone lost
+  // signal) never close on their own; without this they linger in presence forever.
+  const pinger = setInterval(() => {
+    for (const socket of sockets) {
+      if (!alive.has(socket)) {
+        socket.terminate()
+        continue
+      }
+      alive.delete(socket)
+      socket.ping()
+    }
+  }, PING_INTERVAL_MS)
+  pinger.unref()
+
   app.addHook('onClose', async () => {
+    clearInterval(pinger)
     clearTimeout(onlineBroadcastTimer)
     await Promise.all([stopHeartbeat(), stopChatHeartbeat()])
   })
 
-  app.get('/ws', { websocket: true }, (socket, req) => {
+  app.get('/ws', {
+    websocket: true,
+    // Runs before the upgrade, so a refused client never gets a socket.
+    preValidation: async (req, reply) => {
+      // Browsers always send Origin. Refusing other sites' pages stops them opening a socket
+      // with a visitor's cookie (cross-site WebSocket hijacking). Dev allows any origin.
+      if (isProd && req.headers.origin !== appOrigin) {
+        return reply.code(403).send({ error: 'Origin not allowed' })
+      }
+      if ((perIp.get(req.ip) ?? 0) >= env.WS_MAX_PER_IP) {
+        return reply.code(429).send({ error: 'Too many connections from your network' })
+      }
+    },
+  }, (socket, req) => {
     // Added right away so no broadcast is missed while we look up who this is.
     sockets.add(socket)
+    alive.add(socket)
+    socket.on('pong', () => alive.add(socket))
+
+    const ip = req.ip
+    perIp.set(ip, (perIp.get(ip) ?? 0) + 1)
+
+    let tokens = FRAME_BURST
+    let refilledAt = Date.now()
+    let joinWindowStart = Date.now()
+    let joinsInWindow = 0
 
     // The browser sends the session cookie with the upgrade request. Identity is fixed for
     // the life of the socket; the client reconnects when it logs in or out.
@@ -114,7 +166,7 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
       .then(async () => {
         scheduleOnlineBroadcast(app)
         const hello: ServerMessage = { type: 'hello', online: onlineCount(await getPresence()) }
-        if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(hello))
+        safeSend(socket, JSON.stringify(hello))
       })
       .catch((err) => app.log.error(err, 'Failed to register WebSocket presence'))
 
@@ -123,12 +175,15 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
     redis
       .get(keys.announcement)
       .then((announcement) => {
-        if (announcement && socket.readyState === socket.OPEN) socket.send(announcement)
+        if (announcement) safeSend(socket, announcement)
       })
       .catch((err) => app.log.error(err, 'Failed to read current announcement'))
 
     socket.on('close', () => {
       sockets.delete(socket)
+      const left = (perIp.get(ip) ?? 1) - 1
+      if (left > 0) perIp.set(ip, left)
+      else perIp.delete(ip)
       leaveChat(socket).catch((err) => app.log.error(err, 'Failed to leave chat on close'))
       presence
         .then((member) => removeConnection(member))
@@ -138,6 +193,16 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
     // Clients only send chat over the socket. Pixels still go through POST /api/pixel so
     // auth/cooldown stay in normal HTTP handlers. Bad frames are ignored.
     socket.on('message', (raw) => {
+      // Token bucket: a client flooding frames is disconnected before any parsing or lookups.
+      const now = Date.now()
+      tokens = Math.min(FRAME_BURST, tokens + ((now - refilledAt) / 1000) * FRAME_RATE)
+      refilledAt = now
+      if (tokens < 1) {
+        socket.close(1008, 'Too many messages')
+        return
+      }
+      tokens -= 1
+
       let parsed: ReturnType<typeof ClientMessage.safeParse>
       try {
         parsed = ClientMessage.safeParse(JSON.parse(raw.toString()))
@@ -146,6 +211,14 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
       }
       if (!parsed.success) return
       const msg = parsed.data
+      // Leaving is always honoured; only joins are capped, which is enough to stop join/part spam.
+      if (msg.type === 'chat-join') {
+        if (now - joinWindowStart > JOIN_WINDOW_MS) {
+          joinWindowStart = now
+          joinsInWindow = 0
+        }
+        if (++joinsInWindow > MAX_JOINS_PER_WINDOW) return
+      }
       user
         .then((u) => {
           if (msg.type === 'chat-join') return joinChat(socket, u)
