@@ -13,6 +13,7 @@ import { adminRoutes } from './routes/admin.ts'
 import { onlineRoutes } from './routes/online.ts'
 import { chatRoutes } from './routes/chat.ts'
 import { pruneSightings } from './abuse.ts'
+import { reportRoutes } from './routes/report.ts'
 
 const app = Fastify({
   logger: {
@@ -35,6 +36,7 @@ await app.register(authRoutes)
 await app.register(onlineRoutes)
 await app.register(adminRoutes)
 await app.register(chatRoutes)
+await app.register(reportRoutes)
 
 const shutdown = async () => {
   await app.close()

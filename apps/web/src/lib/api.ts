@@ -8,6 +8,7 @@ import type {
   AnnounceBody,
   ChatDeleteBody,
   ChatMuteBody,
+  ChatReportBody,
   DisplayNameBody,
   DisplayNameResponse,
   ExchangeBody,
@@ -150,6 +151,17 @@ export async function deleteChatMessage(body: ChatDeleteBody): Promise<{ ok: boo
 export async function muteChatAuthor(body: ChatMuteBody): Promise<{ ok: boolean }> {
   return json(
     await fetch('/api/mod/chat/mute', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  )
+}
+
+/** Signed-in users: report a chat message's author to the moderators. */
+export async function reportChatMessage(body: ChatReportBody): Promise<{ ok: boolean }> {
+  return json(
+    await fetch('/api/chat/report', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),

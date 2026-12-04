@@ -183,3 +183,14 @@ export async function getSuspicious(days: number): Promise<SuspiciousResponse> {
   const [timing, networks] = await Promise.all([timingSuspects(days), sharedNetworks(days)])
   return { days, timing, sharedNetworks: networks }
 }
+
+/**
+ * File a report against a user for a moderator to review. `isAutomatic` marks reports the
+ * server raised on its own (such as the chat profanity filter) rather than ones a person sent.
+ */
+export async function reportUser(userId: string, isAutomatic: boolean, message: string): Promise<void> {
+  await sql`
+    insert into public.reports (user_id, automatic, description)
+    values (${userId}, ${isAutomatic}, ${message})
+  `
+}

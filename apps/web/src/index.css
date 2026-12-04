@@ -874,6 +874,11 @@ button.admin-confirm-danger:disabled {
   cursor: pointer;
 }
 
+.chat-mod button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .chat-members {
   width: 9rem;
   overflow-y: auto;
