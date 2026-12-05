@@ -284,7 +284,10 @@ try {
   const ffmpeg = spawn('ffmpeg', [
     '-hide_banner', '-loglevel', 'error', '-y',
     '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-r', String(fps), '-i', '-',
-    '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p',
+    // Tuned for small servers: x264's defaults (one thread per core, long lookahead) peaked
+    // around 1.5 GB at 1080×1920; this stays near 400 MB. Flat pixel art loses nothing visible.
+    '-c:v', 'libx264', '-preset', 'veryfast', '-threads', '2', '-x264-params', 'rc-lookahead=10',
+    '-crf', '18', '-pix_fmt', 'yuv420p',
     '-movflags', '+faststart', outPath,
   ], { stdio: ['pipe', 'inherit', 'inherit'] })
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
