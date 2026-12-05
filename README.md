@@ -91,6 +91,26 @@ npm run restore-canvas -w @utplace/server -- --yes --force --at 2026-12-01T18:00
 
 Connected clients reload the board automatically.
 
+**Daily timelapse for Instagram:** render a day of the canvas as a 1080×1920 MP4, ready to post as a Reel or Story. It reads Postgres directly, so it isn't limited by the History panel's event caps, and it never touches Redis. Needs `ffmpeg` on the PATH.
+
+```bash
+npm run timelapse -w @utplace/server -- --date 2026-12-05                       # writes timelapse-2026-12-05.mp4
+npm run timelapse -w @utplace/server -- --date 2026-12-05 --seconds 20 --out /srv/timelapses/
+npm run timelapse -w @utplace/server -- --start 2026-12-05T18:00:00Z --end 2026-12-05T22:00:00Z
+```
+
+- `--tz` (default `America/Chicago`) sets where the day starts and ends, and the clock shown in the video.
+- `--seconds` (default 30) sets the playback length. The last frame is then held for `--hold` seconds (default 2).
+- Frames are spaced by number of placements, not by clock time, so quiet overnight hours go by quickly.
+
+To have yesterday's video waiting each morning, add a cron job on the server, then upload the file in the Instagram app:
+
+```bash
+# Render yesterday at 12:05am Central (CRON_TZ works with cronie; otherwise convert to the server's time zone)
+CRON_TZ=America/Chicago
+5 0 * * * cd /path/to/UTPlace && npm run timelapse -w @utplace/server -- --date $(TZ=America/Chicago date -d yesterday +\%F) --out /srv/timelapses/
+```
+
 ## In development
 
 **Quality of life**

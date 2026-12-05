@@ -8,7 +8,8 @@
     "start": "tsx --env-file-if-exists=.env src/index.ts",
     "typecheck": "tsc --noEmit -p .",
     "build": "tsc --noEmit -p .",
-    "restore-canvas": "tsx --env-file-if-exists=.env src/scripts/restore-canvas.ts"
+    "restore-canvas": "tsx --env-file-if-exists=.env src/scripts/restore-canvas.ts",
+    "timelapse": "tsx --env-file-if-exists=.env src/scripts/timelapse.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",

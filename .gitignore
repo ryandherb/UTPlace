@@ -30,3 +30,7 @@ dist-ssr
 
 # Vite cache
 .vite
+
+# Rendered timelapses
+*.mp4
+timelapses/

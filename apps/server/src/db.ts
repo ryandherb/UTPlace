@@ -251,7 +251,10 @@ const SNAPSHOT_OVERLAP_MS = 5_000
 export async function getCanvasReplay(
   start: Date,
   end: Date,
-  { maxEvents = MAX_REPLAY_EVENTS }: { maxEvents?: number } = {},
+  {
+    maxEvents = MAX_REPLAY_EVENTS,
+    maxWindowEvents = MAX_REPLAY_WINDOW_EVENTS,
+  }: { maxEvents?: number; maxWindowEvents?: number } = {},
 ): Promise<ReplayData> {
   const base = await getSnapshotAtOrBefore(start < end ? start : end)
   const since = base ? new Date(base.takenAt.getTime() - SNAPSHOT_OVERLAP_MS) : new Date(0)
@@ -309,7 +312,7 @@ export async function getCanvasReplay(
         ...(row.width !== null && { width: row.width }),
         ...(row.height !== null && { height: row.height }),
       })
-      if (events.length > MAX_REPLAY_WINDOW_EVENTS) throw new ReplayTooLargeError()
+      if (events.length > maxWindowEvents) throw new ReplayTooLargeError()
       continue
     }
 
@@ -348,18 +351,18 @@ export class ReplayTooLargeError extends Error {}
 const MAX_REPLAY_EVENTS = 100_000
 const MAX_REPLAY_WINDOW_EVENTS = 20_000
 
-function readColor(buffer: Buffer, index: number): number {
+export function readColor(buffer: Buffer, index: number): number {
   return index & 1 ? buffer[index >> 1] & 0x0f : buffer[index >> 1] >> 4
 }
 
-function writeColor(buffer: Buffer, index: number, color: number) {
+export function writeColor(buffer: Buffer, index: number, color: number) {
   const byteIndex = index >> 1
   buffer[byteIndex] = index & 1
     ? (buffer[byteIndex] & 0xf0) | color
     : (buffer[byteIndex] & 0x0f) | (color << 4)
 }
 
-function paintRegion(buffer: Buffer, width: number, height: number, x1: number, y1: number, x2: number, y2: number, color: number) {
+export function paintRegion(buffer: Buffer, width: number, height: number, x1: number, y1: number, x2: number, y2: number, color: number) {
   for (let y = Math.max(0, y1); y <= Math.min(height - 1, y2); y++) {
     for (let x = Math.max(0, x1); x <= Math.min(width - 1, x2); x++) {
       writeColor(buffer, y * width + x, color)
