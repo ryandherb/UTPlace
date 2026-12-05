@@ -111,8 +111,12 @@ function isDirectory(path: string): boolean {
   }
 }
 
-if (spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).error) {
+const encoders = spawnSync('ffmpeg', ['-hide_banner', '-encoders'], { encoding: 'utf8' })
+if (encoders.error) {
   fail('ffmpeg was not found on PATH. Install it (e.g. `apt install ffmpeg` / `pacman -S ffmpeg`) and retry.')
+}
+if (!/\blibx264\b/.test(encoders.stdout)) {
+  fail('This ffmpeg build has no libx264 (H.264) encoder, which Instagram needs. Install a full ffmpeg build (e.g. `apt install ffmpeg`).')
 }
 
 // ---------------------------------------------------------------------------
@@ -283,14 +287,27 @@ try {
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p',
     '-movflags', '+faststart', outPath,
   ], { stdio: ['pipe', 'inherit', 'inherit'] })
-  const exited = new Promise<number | null>((resolve, reject) => {
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
     ffmpeg.on('error', reject)
-    ffmpeg.on('close', resolve)
+    ffmpeg.on('close', (code, signal) => resolve({ code, signal }))
   })
-  ffmpeg.stdin.on('error', () => {}) // EPIPE if ffmpeg dies; reported via the exit code below
+  ffmpeg.stdin.on('error', () => {}) // EPIPE when ffmpeg quits early; explained below
+
+  /** ffmpeg stopped before we finished: say why (its own error is printed just above). */
+  async function ffmpegFailed(): Promise<never> {
+    const { code, signal } = await exited
+    process.stdout.write('\n')
+    fail(
+      signal
+        ? `ffmpeg was killed by ${signal}${signal === 'SIGKILL' ? ' (often the kernel running out of memory)' : ''}.`
+        : `ffmpeg exited with code ${code} while writing ${outPath}. See its error above; common causes are ` +
+          'no permission to write the output folder, or a full disk.',
+    )
+  }
+
   // Wait for each frame to be handed to the OS before drawing over the shared buffer.
   const writeFrame = () => new Promise<void>((resolve, reject) =>
-    ffmpeg.stdin.write(bytes, (err) => (err ? reject(err) : resolve())))
+    ffmpeg.stdin.write(bytes, (err) => (err ? reject(err) : resolve()))).catch(ffmpegFailed)
 
   const frames = Math.max(2, Math.round(seconds * fps))
   const holdFrames = Math.round(hold * fps)
@@ -307,9 +324,9 @@ try {
   }
   for (let i = 0; i < holdFrames; i++) await writeFrame()
   ffmpeg.stdin.end()
-  const code = await exited
+  const { code } = await exited
+  if (code !== 0) await ffmpegFailed()
   process.stdout.write('\n')
-  if (code !== 0) fail(`ffmpeg exited with code ${code}`)
 
   console.log(`Wrote ${outPath}`)
   console.log(`  ${dateLabel} (${tz}): ${start.toISOString()} → ${end.toISOString()}`)
