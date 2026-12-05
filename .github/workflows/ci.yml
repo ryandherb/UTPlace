@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A newer push to the same branch or PR cancels the run still going for the old one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Typecheck, lint, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      # Type-checks the server too, and runs the production Vite build of the web app.
+      - run: npm run build
+
+  smoke:
+    name: Server boots in production mode
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Throwaway databases, only so the server can start. They hold no tables or data, so the
+    # display-name backfill and sightings prune log errors at startup; that's expected.
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      # Production mode, so the startup safety checks in apps/server/src/env.ts run too.
+      # None of these are real secrets.
+      NODE_ENV: production
+      PORT: '3001'
+      REDIS_URL: redis://localhost:6379
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      SESSION_SECRET: ci-smoke-test-secret-not-used-anywhere-real
+      APP_URL: http://localhost:5173
+      TRUST_PROXY: '1'
+      SUPABASE_URL: https://example.supabase.co
+      SUPABASE_PUBLISHABLE_KEY: ci-placeholder
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Start the server and check it answers
+        run: |
+          npm start -w @utplace/server > server.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf localhost:3001/health; then echo; break; fi
+            if [ "$i" = 30 ]; then echo "server never became healthy"; exit 1; fi
+            sleep 1
+          done
+          # The canvas route should serve a full board (4 bits per pixel).
+          code=$(curl -s -o canvas.bin -w '%{http_code}' localhost:3001/api/canvas)
+          size=$(stat -c %s canvas.bin)
+          echo "GET /api/canvas -> $code, $size bytes"
+          [ "$code" = 200 ] && [ "$size" -gt 0 ]
+      - name: Server log
+        if: always()
+        run: cat server.log || true

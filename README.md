@@ -49,7 +49,7 @@ Browser (React)                     Server (Fastify)                       Redis
 
 ## Getting started
 
-Prereqs: Node 22+, Docker.
+Prereqs: Node 22+ (`.nvmrc`), Docker.
 
 ```bash
 docker compose up -d                     # start Redis
@@ -116,6 +116,15 @@ CRON_TZ=America/Chicago
 5 0 * * * cd /path/to/UTPlace && npm run timelapse -w @utplace/server -- --date $(TZ=America/Chicago date -d yesterday +\%F) --out /srv/timelapses/
 ```
 
+## CI
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request:
+
+- **Typecheck, lint, build:** `npm run typecheck`, `npm run lint`, then `npm run build` (the production Vite build).
+- **Server boots in production mode:** starts the server with `NODE_ENV=production` against throwaway Redis and Postgres containers, then checks that `/health` returns 200 and `/api/canvas` serves a board. This catches crashes at startup that type-checking misses, such as a bad env schema or a duplicate route. The empty database has no tables, so the display-name backfill and sightings-prune errors in its log are expected.
+
+To make CI a real gate, work on branches and open pull requests, then turn on branch protection for `main` (**Settings → Branches**, require the **Typecheck, lint, build** and **Server boots in production mode** checks). A push straight to `main` runs CI too, but only after the code is already there.
+
 ## In development
 
 **Quality of life**
@@ -123,9 +132,7 @@ CRON_TZ=America/Chicago
   - If the live broadcast fails after a pixel is written, log it instead of returning 500.
   - Clamp a negative PTTL in `cooldown.ts`.
   - Route `console.error` in `chat.ts` through the logger.
-  - Pin Node with `engines` and `.nvmrc`.
-  - Fix the existing ESLint errors in `apps/web`.
-- **Extras:** a leaderboard, an optional browser notification when your cooldown ends, and a GitHub Actions workflow running `typecheck` and `lint`.
+- **Extras:** a leaderboard and an optional browser notification when your cooldown ends.
 
 ## Scripts (root)
 
@@ -134,3 +141,4 @@ CRON_TZ=America/Chicago
 | `npm run dev` | web + server with hot reload |
 | `npm run build` | type-check all packages + build the web app |
 | `npm run lint` | ESLint (web) |
+| `npm run typecheck` | type-check all packages without building |

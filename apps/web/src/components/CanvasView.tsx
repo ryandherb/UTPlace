@@ -60,6 +60,25 @@ export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel,
   const suppressClick = useRef(false)
   // Board pixel under the cursor, drawn as an outline so the user sees where they'll paint.
   const [hovered, setHovered] = useState<{ x: number; y: number } | null>(null)
+  // The board's untransformed position in the wrapper and its CSS width, for placing the hover box.
+  // Kept in state (measured on resize) because render may not read refs.
+  const [boardLayout, setBoardLayout] = useState({ left: 0, top: 0, size: 0 })
+
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current
+    const board = boardRef.current
+    const el = ref.current
+    if (!wrap || !board || !el) return
+    const measureBoard = () => {
+      const next = { left: board.offsetLeft, top: board.offsetTop, size: el.clientWidth }
+      setBoardLayout(prev => (prev.left === next.left && prev.top === next.top && prev.size === next.size ? prev : next))
+    }
+    measureBoard()
+    const observer = new ResizeObserver(measureBoard)
+    observer.observe(wrap)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     const ctx = ref.current?.getContext('2d')
@@ -240,12 +259,11 @@ export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel,
 
   // The hover box is drawn in screen space (outside the zoomed layer): browsers round border
   // widths to whole pixels *before* the CSS scale, so a border inside it would grow with zoom.
-  const board = boardRef.current
-  const cell = ((ref.current?.clientWidth ?? 0) / width) * view.zoom
-  const hoverBox = interactive && hovered && board
+  const cell = (boardLayout.size / width) * view.zoom
+  const hoverBox = interactive && hovered && boardLayout.size
     ? {
-        left: board.offsetLeft + view.x + hovered.x * cell,
-        top: board.offsetTop + view.y + hovered.y * cell,
+        left: boardLayout.left + view.x + hovered.x * cell,
+        top: boardLayout.top + view.y + hovered.y * cell,
         width: cell,
         height: cell,
       }
