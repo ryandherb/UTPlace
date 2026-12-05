@@ -42,7 +42,14 @@ export async function pixelRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: 'That pixel is off the canvas.' })
     }
     const placedAt = new Date()
-    await publishPixel(x, y, color);
+    // The pixel is already written, so a failed broadcast mustn't turn into a 500 (the client
+    // would think the placement failed while its cooldown is spent). Others pick it up on their
+    // next canvas download.
+    try {
+      await publishPixel(x, y, color);
+    } catch (err) {
+      req.log.error({ err, userId: user.id, x, y, color }, 'failed to broadcast pixel')
+    }
 
     // History is best-effort: the pixel is already live, so don't fail or slow the request.
     recordPixel(user.id, x, y, color, placedAt).catch((err) => {

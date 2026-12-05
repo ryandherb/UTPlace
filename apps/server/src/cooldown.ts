@@ -16,7 +16,9 @@ export async function tryConsume(userId: string): Promise<CooldownResult> {
   if (set === 'OK') {
     return { ok: true, nextPlaceAt: Date.now() + env.COOLDOWN_SECONDS * 1000 };
   } else {
-    const ttl = await redis.pttl(keys.cooldown(userId));
+    // PTTL is -2 if the key expired between SET and PTTL, or -1 if it somehow has no expiry.
+    // Either way don't report a time in the past; clamp to 0 ms remaining.
+    const ttl = Math.max(0, await redis.pttl(keys.cooldown(userId)));
     return { ok: false, nextPlaceAt: Date.now() + ttl };
   }
 }
