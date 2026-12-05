@@ -1131,3 +1131,86 @@ button.admin-confirm-danger:disabled {
 .login-legal a {
   color: inherit;
 }
+
+/* Moderation tiles: reports, users, moderation log. */
+.mod-tabs {
+  justify-content: flex-start;
+  gap: 0.25rem;
+}
+
+.mod-tab {
+  padding: 0.25rem 0.6rem;
+  border: 1px solid #d4d4d8;
+  border-radius: 5px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.mod-tab--active {
+  background: #18181b;
+  border-color: #18181b;
+  color: #fff;
+}
+
+.admin-tile .mod-list {
+  max-height: 24rem;
+}
+
+.online-list li.mod-item {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.3rem;
+  padding: 0.5rem 0;
+}
+
+.mod-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5rem;
+}
+
+.mod-description {
+  font-size: 0.8rem;
+  color: #52525b;
+}
+
+.mod-quote {
+  margin: 0;
+  padding: 0.3rem 0.5rem;
+  border-left: 3px solid #d4d4d8;
+  background: #fafafa;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mod-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.mod-tag {
+  font-size: 0.7rem;
+  padding: 0 0.35rem;
+  border-radius: 0.25rem;
+  background: #e0e7ff;
+  color: #3730a3;
+}
+
+.mod-search {
+  display: flex;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.mod-search input {
+  flex: 1;
+  min-width: 0;
+}
+
+.mod-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+}

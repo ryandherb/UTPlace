@@ -6,6 +6,7 @@ import {
 } from '@utplace/shared'
 import type {
   AnnounceBody,
+  BanBody,
   ChatDeleteBody,
   ChatMuteBody,
   ChatReportBody,
@@ -13,6 +14,8 @@ import type {
   DisplayNameResponse,
   ExchangeBody,
   MeResponse,
+  ModActionsResponse,
+  ModerationResponse,
   OnlineResponse,
   PublicOnlineResponse,
   PlacePixelBody,
@@ -20,7 +23,12 @@ import type {
   PlacePixelResponse,
   RegionBody,
   RegionResponse,
+  ReportStatus,
+  ReportsResponse,
+  ResolveReportBody,
+  Role,
   SuspiciousResponse,
+  UserSearchResponse,
 } from '@utplace/shared'
 
 /** Thin typed wrappers around the server's HTTP API. All calls are same-origin (Vite proxies them). */
@@ -134,6 +142,63 @@ export async function getOnline(): Promise<OnlineResponse> {
 /** Admin only: accounts with bot-like timing or sharing a network, over the last `days`. */
 export async function getSuspicious(days: number): Promise<SuspiciousResponse> {
   return json(await fetch(`/api/admin/suspicious?days=${days}`))
+}
+
+function post<T>(url: string, body: unknown = {}, method = 'POST'): Promise<T> {
+  return fetch(url, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }).then((res) => json<T>(res))
+}
+
+/** Admin only: find users by email or display name. */
+export async function searchUsers(q: string): Promise<UserSearchResponse> {
+  return json(await fetch(`/api/admin/users?${new URLSearchParams({ q })}`))
+}
+
+const userUrl = (userId: string, action: string) => `/api/admin/users/${encodeURIComponent(userId)}/${action}`
+
+/** Admin only: ban (logs them out everywhere), optionally reverting their pixels. */
+export function banUser(userId: string, body: BanBody): Promise<ModerationResponse> {
+  return post(userUrl(userId, 'ban'), body)
+}
+
+export function unbanUser(userId: string): Promise<ModerationResponse> {
+  return post(userUrl(userId, 'unban'))
+}
+
+export function setUserRole(userId: string, role: Role): Promise<ModerationResponse> {
+  return post(userUrl(userId, 'role'), { role }, 'PUT')
+}
+
+export function muteUser(userId: string, minutes: number): Promise<ModerationResponse> {
+  return post(userUrl(userId, 'mute'), { minutes })
+}
+
+export function unmuteUser(userId: string): Promise<ModerationResponse> {
+  return post(userUrl(userId, 'unmute'))
+}
+
+/** Admin only: put back what was under each of the user's pixels still showing. */
+export function revertUserPixels(userId: string): Promise<ModerationResponse> {
+  return post(userUrl(userId, 'revert-pixels'))
+}
+
+/** Admin only: the report queue, newest first. */
+export async function getReports(status: ReportStatus, before?: string): Promise<ReportsResponse> {
+  const query = new URLSearchParams({ status, ...(before && { before }) })
+  return json(await fetch(`/api/admin/reports?${query}`))
+}
+
+export function resolveReport(reportId: string, body: ResolveReportBody): Promise<ModerationResponse> {
+  return post(`/api/admin/reports/${encodeURIComponent(reportId)}/resolve`, body)
+}
+
+/** Admin only: the moderation log, newest first. */
+export async function getModActions(before?: string): Promise<ModActionsResponse> {
+  const query = new URLSearchParams(before ? { before } : {})
+  return json(await fetch(`/api/admin/mod-actions?${query}`))
 }
 
 /** Mods and admins: remove a chat message for everyone. */

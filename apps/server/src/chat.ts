@@ -70,7 +70,8 @@ async function addSpamStrike(
   reportUser(
     userId,
     true,
-    `Auto-muted ${CHAT_SPAM_MUTE_MINUTES} min by the spam filter (${why}). Last message: "${text}"`,
+    `Auto-muted ${CHAT_SPAM_MUTE_MINUTES} min by the spam filter (${why}).`,
+    { messageText: text },
   ).catch((err) => console.error('Failed to auto-report user', userId, err))
   return Date.now() + CHAT_SPAM_MUTE_MINUTES * 60_000
 }
@@ -234,7 +235,7 @@ export function sendChat(socket: WebSocket, text: string): Promise<void> {
 
     // Report in the background: a failed insert must not stop the (censored) message going out.
     if (profanity.exists(text)) {
-      reportUser(user.id, true, `Auto-reported by the profanity filter for message: "${text}"`).catch((err) =>
+      reportUser(user.id, true, 'Auto-reported by the profanity filter.', { messageText: text }).catch((err) =>
         console.error('Failed to auto-report user', user.id, err),
       )
     }
@@ -260,7 +261,10 @@ export async function reportMessage(messageId: string, reporterId: string): Prom
   )
   if (fresh !== 'OK') return 'already-reported'
   try {
-    await reportUser(authorId, false, `Reported by user ${reporterId} for message: "${text ?? '(text expired)'}"`)
+    await reportUser(authorId, false, 'Reported by a user for a chat message.', {
+      messageText: text ?? null,
+      reporterId,
+    })
   } catch (err) {
     // Let them try again if the insert failed.
     await redis.del(keys.chatReported(reporterId, messageId))
@@ -269,19 +273,47 @@ export async function reportMessage(messageId: string, reporterId: string): Prom
   return 'ok'
 }
 
-export type MuteResult = 'ok' | 'unknown-message' | 'not-allowed'
+export type MuteResult =
+  | { result: 'ok'; authorId: string }
+  | { result: 'unknown-message' | 'not-allowed' }
+
+/** Who wrote a message, while Redis still remembers (an hour). */
+export async function messageAuthor(messageId: string): Promise<string | null> {
+  return redis.get(keys.chatMsgAuthor(messageId))
+}
 
 /**
- * Mute the author of a message. `byRole` is the moderator's role: mods can only mute
- * people below them, and nobody can mute an admin (admins can't mute each other).
+ * May someone with `byRole` mute this user? Mods can only mute people below them, and
+ * nobody can mute an admin (admins can't mute each other) or the owner.
  */
+export async function canMute(userId: string, byRole: Role): Promise<boolean> {
+  if (env.OWNER_USER_ID && userId === env.OWNER_USER_ID) return false
+  const target = await getAccess(userId)
+  return !(target && (target.role === 'admin' || hasRole(target.role, byRole)))
+}
+
+/** Mute a user in chat for `minutes` (replacing any current mute). No permission check. */
+export async function muteUser(userId: string, minutes: number): Promise<void> {
+  await redis.set(keys.chatMute(userId), '1', 'EX', minutes * 60)
+}
+
+export async function unmuteUser(userId: string): Promise<void> {
+  await redis.del(keys.chatMute(userId))
+}
+
+/** Unix ms when the user's mute ends, or null if they aren't muted. */
+export async function mutedUntil(userId: string): Promise<number | null> {
+  const ms = await redis.pttl(keys.chatMute(userId))
+  return ms > 0 ? Date.now() + ms : null
+}
+
+/** Mute the author of a message, if `byRole` may (see canMute). */
 export async function muteAuthor(messageId: string, minutes: number, byRole: Role): Promise<MuteResult> {
-  const authorId = await redis.get(keys.chatMsgAuthor(messageId))
-  if (!authorId) return 'unknown-message'
-  const author = await getAccess(authorId)
-  if (author && (author.role === 'admin' || hasRole(author.role, byRole))) return 'not-allowed'
-  await redis.set(keys.chatMute(authorId), '1', 'EX', minutes * 60)
-  return 'ok'
+  const authorId = await messageAuthor(messageId)
+  if (!authorId) return { result: 'unknown-message' }
+  if (!(await canMute(authorId, byRole))) return { result: 'not-allowed' }
+  await muteUser(authorId, minutes)
+  return { result: 'ok', authorId }
 }
 
 /**

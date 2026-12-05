@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useState } from 'react'
 import {
   ANNOUNCEMENT_MAX_LENGTH,
   ANNOUNCEMENT_TTL_SECONDS,
@@ -14,33 +13,24 @@ import {
 import { announce, clearAnnouncement, fillRegion, getOnline, getSuspicious, resizeCanvas } from '../lib/api.ts'
 import { Palette } from './Palette.tsx'
 import { HeaderButton } from './HeaderButton.tsx'
+import { ConfirmDialog } from './ConfirmDialog.tsx'
+import { ModLog, ReportQueue, UserTools } from './ModerationTools.tsx'
+import { errorMessage, type Status } from '../lib/adminStatus.ts'
 
 /**
  * Admin-only tools, in a full-screen console: see who's online (GET /api/admin/online),
- * broadcast a banner (POST/DELETE /api/admin/announce), review suspicious accounts
- * (GET /api/admin/suspicious), and, in the danger zone, fill a rectangle with one color
+ * broadcast a banner (POST/DELETE /api/admin/announce), work the report queue, look up,
+ * ban, mute and change the role of users, review suspicious accounts
+ * (GET /api/admin/suspicious), read the moderation log, and, in the danger zone, fill a rectangle with one color
  * (POST /api/admin/region) or resize the canvas (POST /api/admin/resize). Both danger
  * zone actions go through a confirmation dialog first. The server re-checks the role,
  * so hiding this component is only cosmetic.
  */
 
-type Status =
-  | { kind: 'idle' }
-  | { kind: 'sending' }
-  | { kind: 'done'; message: string }
-  | { kind: 'error'; message: string }
-
 type Corners = { x1: number; y1: number; x2: number; y2: number }
 
 /** A fill of more pixels than this asks the admin to type the confirmation word. */
 const LARGE_FILL_PIXELS = 10_000
-
-function errorMessage(err: unknown, fallback: string): string {
-  const e = err as Error & { status?: number }
-  return e.status === 401 ? 'Your session expired. Log in again.'
-    : e.status === 403 ? 'You no longer have admin access.'
-    : e.message || fallback
-}
 
 function clamp(n: number, max: number): number {
   if (!Number.isFinite(n)) return 0
@@ -82,7 +72,10 @@ export default function AdminPanel({ size }: { size: CanvasSize | null }) {
             <div className="admin-grid">
               <OnlineList />
               <AnnounceForm />
+              <ReportQueue />
+              <UserTools />
               <SuspiciousList />
+              <ModLog />
               <section className="admin-tile admin-tile--wide admin-danger" aria-labelledby="danger-title">
                 <h2 id="danger-title">Danger zone</h2>
                 <p className="admin-danger-note">
@@ -98,85 +91,6 @@ export default function AdminPanel({ size }: { size: CanvasSize | null }) {
         </div>
       )}
     </div>
-  )
-}
-
-/**
- * "Are you sure?" over the console. Spells out what will happen; with `typeToConfirm`,
- * the confirm button stays disabled until that word is typed. Escape cancels just this
- * dialog, not the console behind it.
- */
-function ConfirmDialog({ title, children, confirmLabel, typeToConfirm, onConfirm, onCancel }: {
-  title: string
-  children: ReactNode
-  confirmLabel: string
-  typeToConfirm?: string
-  onConfirm: () => void
-  onCancel: () => void
-}) {
-  const [typed, setTyped] = useState('')
-  const cancelRef = useRef<HTMLButtonElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const ready = !typeToConfirm || typed.trim().toUpperCase() === typeToConfirm
-
-  const cancel = useRef(onCancel)
-  useEffect(() => {
-    cancel.current = onCancel
-  })
-
-  useEffect(() => {
-    // Focus the safe choice (or the box to type in), never the confirm button.
-    ;(inputRef.current ?? cancelRef.current)?.focus()
-    // Capture on window runs before the console's Escape handler on document.
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      cancel.current()
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [])
-
-  // Portaled to <body>: a <form> can't sit inside the Fill/Resize <form> that opens it.
-  return createPortal(
-    <div
-      className="admin-confirm-backdrop"
-      role="presentation"
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onCancel() }}
-    >
-      <form
-        className="admin-confirm"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="admin-confirm-title"
-        onSubmit={(e) => {
-          e.preventDefault()
-          // React bubbles through portals; don't let this reach the form that opened us.
-          e.stopPropagation()
-          if (ready) onConfirm()
-        }}
-      >
-        <h2 id="admin-confirm-title">{title}</h2>
-        <div className="admin-confirm-body">{children}</div>
-        {typeToConfirm && (
-          <label className="admin-confirm-type">
-            Type <strong>{typeToConfirm}</strong> to confirm
-            <input
-              ref={inputRef}
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </label>
-        )}
-        <div className="admin-confirm-actions">
-          <button type="button" ref={cancelRef} onClick={onCancel}>Cancel</button>
-          <button type="submit" className="admin-confirm-danger" disabled={!ready}>{confirmLabel}</button>
-        </div>
-      </form>
-    </div>,
-    document.body,
   )
 }
 

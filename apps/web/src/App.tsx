@@ -153,6 +153,16 @@ function App() {
           setAnnouncement(null)
         } else if (msg.type === 'hello' || msg.type === 'online') {
           setOnline(msg.online)
+        } else if (msg.type === 'kicked') {
+          // Banned: the server already dropped every session. Show the page signed out;
+          // the new identity opens a fresh (logged-out) socket.
+          setUserEmail(null)
+          setDisplayName(null)
+          setRole(null)
+          clearPixelInfo()
+          setNextPlaceAt(0)
+          setAuthNotice('You were signed out by a moderator.')
+          setShowLoginForm(true)
         } else if (msg.type === 'resize') {
           clearPixelInfo()
           setHover(null)

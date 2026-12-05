@@ -7,7 +7,7 @@ import { getNextPlaceAt } from '../cooldown'
 import { supabase } from '../supabase'
 import { Profanity } from '@2toad/profanity'
 import { recordSighting } from '../abuse'
-import { assignRandomDisplayName, getProfiles, isBanned, setDisplayName, upsertProfile } from '../db'
+import { assignRandomDisplayName, getAccess, getProfiles, isBanned, setDisplayName, upsertProfile } from '../db'
 
 const profanity = new Profanity({ wholeWord: false })
 
@@ -66,14 +66,16 @@ export async function authRoutes(app: FastifyInstance) {
     if (!session) return { user: null, nextPlaceAt: 0 } satisfies MeResponse;
     void recordSighting(session.id, req);
 
-    // The display name can change after sign-in, so it's read fresh, not from the session.
-    const [nextPlaceAt, profiles] = await Promise.all([
+    // The display name and role can change after sign-in, so they're read fresh, not from the session.
+    const [nextPlaceAt, profiles, access] = await Promise.all([
       getNextPlaceAt(session.id),
       getProfiles([session.id]),
+      getAccess(session.id),
     ]);
     const displayName = profiles.get(session.id)?.display_name ?? null;
+    const role = access?.role ?? session.role;
 
-    return { user: { ...session, displayName }, nextPlaceAt } satisfies MeResponse;
+    return { user: { ...session, role, displayName }, nextPlaceAt } satisfies MeResponse;
   })
 
   app.put('/api/me/display-name', { config: { rateLimit: limits.displayName } }, async (req, reply) => {

@@ -187,10 +187,16 @@ export async function getSuspicious(days: number): Promise<SuspiciousResponse> {
 /**
  * File a report against a user for a moderator to review. `isAutomatic` marks reports the
  * server raised on its own (such as the chat profanity filter) rather than ones a person sent.
+ * `messageText` is the chat message it's about, copied in because Redis forgets it after an hour.
  */
-export async function reportUser(userId: string, isAutomatic: boolean, message: string): Promise<void> {
+export async function reportUser(
+  userId: string,
+  isAutomatic: boolean,
+  message: string,
+  { messageText = null, reporterId = null }: { messageText?: string | null; reporterId?: string | null } = {},
+): Promise<void> {
   await sql`
-    insert into public.reports (user_id, automatic, description)
-    values (${userId}, ${isAutomatic}, ${message})
+    insert into public.reports (user_id, automatic, description, message_text, reporter_id)
+    values (${userId}, ${isAutomatic}, ${message}, ${messageText}, ${reporterId})
   `
 }

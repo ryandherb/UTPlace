@@ -36,6 +36,8 @@ export const keys = {
   presence: 'presence',
   /** The current admin announcement (JSON ServerMessage), set with a TTL. */
   announcement: 'announcement',
+  /** Pub/sub channel carrying user ids whose sockets every instance should close (bans). */
+  kickChannel: 'kick',
   /** Pub/sub channel for chat; only sockets that joined chat receive it. */
   chatChannel: 'chat',
   /** Sorted set of sockets in the chat channel (same format as presence). */

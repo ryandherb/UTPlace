@@ -65,6 +65,21 @@ end
 return 1
 `
 
+/** ARGV: x, y, color triples. Returns -1 if resizing, else one 1/0 (written / off canvas) per pixel. */
+const SET_PIXELS_SCRIPT = `${READ_SIZE}
+local out = {}
+for i = 1, #ARGV, 3 do
+  local x, y = tonumber(ARGV[i]), tonumber(ARGV[i + 1])
+  if x < w and y < h then
+    redis.call('BITFIELD', KEYS[1], 'SET', '${PIXEL_TYPE}', '#' .. (y * w + x), ARGV[i + 2])
+    out[#out + 1] = 1
+  else
+    out[#out + 1] = 0
+  end
+end
+return out
+`
+
 function parseSize(raw: (string | null)[]): CanvasSize {
   const [w, h] = raw.map(Number)
   return {
@@ -123,6 +138,30 @@ async function withResizeRetry(script: string, args: number[]): Promise<boolean>
 /** Write one pixel. Returns false if (x, y) is off the current canvas. */
 export async function setPixel(x: number, y: number, color: number): Promise<boolean> {
   return withResizeRetry(SET_PIXEL_SCRIPT, [x, y, color])
+}
+
+export type PixelWrite = { x: number; y: number; color: number }
+
+/** Pixels per script call, so one batch never blocks Redis for long. */
+const PIXEL_BATCH = 1_000
+
+/** Write many pixels. Returns the ones that were on the canvas (and so were written). */
+export async function setPixels(pixels: PixelWrite[]): Promise<PixelWrite[]> {
+  const written: PixelWrite[] = []
+  for (let i = 0; i < pixels.length; i += PIXEL_BATCH) {
+    const batch = pixels.slice(i, i + PIXEL_BATCH)
+    const args = batch.flatMap((p) => [p.x, p.y, p.color])
+    const deadline = Date.now() + RESIZE_WAIT_MS
+    let result: unknown
+    for (;;) {
+      result = await redis.eval(SET_PIXELS_SCRIPT, WRITE_KEYS.length, ...WRITE_KEYS, ...args)
+      if (result !== -1) break
+      if (Date.now() > deadline) throw new Error('Canvas is being resized; try again in a moment.')
+      await new Promise((resolve) => setTimeout(resolve, RESIZE_POLL_MS))
+    }
+    ;(result as number[]).forEach((ok, j) => ok === 1 && written.push(batch[j]!))
+  }
+  return written
 }
 
 /** Fill a rectangle (inclusive corners, any order). Returns false if it goes off the canvas. */

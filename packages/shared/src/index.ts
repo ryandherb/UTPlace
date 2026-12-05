@@ -425,6 +425,166 @@ export const ChatReportBody = z.object({
 })
 export type ChatReportBody = z.infer<typeof ChatReportBody>
 
+export const REPORT_STATUSES = ['open', 'dismissed', 'actioned'] as const
+export const ReportStatus = z.enum(REPORT_STATUSES)
+export type ReportStatus = z.infer<typeof ReportStatus>
+
+/** GET /api/admin/reports?status=: newest first, a page at a time. */
+export const ReportsQuery = z.object({
+  status: ReportStatus.default('open'),
+  /** Report id to page from (exclusive): pass the last id of the previous page. */
+  before: z.string().regex(/^\d+$/).optional(),
+})
+export type ReportsQuery = z.infer<typeof ReportsQuery>
+
+export const REPORTS_PAGE_SIZE = 50
+
+/** Someone named in the admin panel: email for staff, display name, and moderation state. */
+export const AdminUserRef = z.object({
+  userId: z.string(),
+  email: z.string().nullable(),
+  displayName: z.string().nullable(),
+})
+export type AdminUserRef = z.infer<typeof AdminUserRef>
+
+export const Report = z.object({
+  /** bigint in Postgres, so it travels as a string. */
+  id: z.string(),
+  createdAt: z.string(),
+  automatic: z.boolean(),
+  description: z.string(),
+  /** The reported chat message, as written (uncensored). Null for reports without one. */
+  messageText: z.string().nullable(),
+  status: ReportStatus,
+  /** The reported user. */
+  user: AdminUserRef.extend({ role: Role.nullable(), banned: z.boolean() }),
+  /** Null for automatic reports. */
+  reporter: AdminUserRef.nullable(),
+  resolvedBy: AdminUserRef.nullable(),
+  resolvedAt: z.string().nullable(),
+})
+export type Report = z.infer<typeof Report>
+
+export const ReportsResponse = z.object({
+  reports: z.array(Report),
+  /** Pass as `before` to get the next page; null when there are no more. */
+  nextBefore: z.string().nullable(),
+})
+export type ReportsResponse = z.infer<typeof ReportsResponse>
+
+/**
+ * POST /api/admin/reports/:id/resolve. `mute` and `ban` act on the reported user first;
+ * a ban also closes that user's other open reports.
+ */
+export const ResolveReportBody = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('dismiss') }),
+  z.object({ action: z.literal('mute'), minutes: z.number().int().min(1).max(CHAT_MUTE_MAX_MINUTES) }),
+  z.object({ action: z.literal('ban'), revertPixels: z.boolean().default(false) }),
+])
+export type ResolveReportBody = z.input<typeof ResolveReportBody>
+
+// ---------------------------------------------------------------------------
+// User management (admin panel): look people up, ban/unban, mute, change roles.
+// ---------------------------------------------------------------------------
+
+/** GET /api/admin/users?q=: matches email or display name, case-insensitively. */
+export const UserSearchQuery = z.object({
+  q: z.string().trim().min(2, 'Type at least 2 characters.').max(100),
+})
+export type UserSearchQuery = z.infer<typeof UserSearchQuery>
+
+export const USER_SEARCH_LIMIT = 20
+
+export const AdminUser = AdminUserRef.extend({
+  role: Role,
+  banned: z.boolean(),
+  /** The site owner (OWNER_USER_ID): can't be banned, demoted or muted. */
+  isOwner: z.boolean(),
+  /** Unix ms when their chat mute ends; null if not muted. */
+  mutedUntil: z.number().nullable(),
+  openReports: z.number(),
+})
+export type AdminUser = z.infer<typeof AdminUser>
+
+export const UserSearchResponse = z.object({
+  users: z.array(AdminUser),
+})
+export type UserSearchResponse = z.infer<typeof UserSearchResponse>
+
+/** POST /api/admin/users/:id/ban. */
+export const BanBody = z.object({
+  /** Also put back what was under each pixel of theirs that's still showing. */
+  revertPixels: z.boolean().default(false),
+})
+export type BanBody = z.input<typeof BanBody>
+
+/** PUT /api/admin/users/:id/role. Only the owner may grant or remove admin. */
+export const RoleBody = z.object({
+  role: Role,
+})
+export type RoleBody = z.infer<typeof RoleBody>
+
+/** POST /api/admin/users/:id/mute. */
+export const UserMuteBody = z.object({
+  minutes: z.number().int().min(1).max(CHAT_MUTE_MAX_MINUTES),
+})
+export type UserMuteBody = z.infer<typeof UserMuteBody>
+
+/** Result of a ban or a revert: how many of the user's pixels were put back. */
+export const ModerationResponse = z.object({
+  ok: z.boolean(),
+  /** Present when pixels were reverted. */
+  revertedPixels: z.number().optional(),
+  user: AdminUser.optional(),
+})
+export type ModerationResponse = z.infer<typeof ModerationResponse>
+
+// ---------------------------------------------------------------------------
+// Moderation log: every staff action, newest first. Read-only in the admin panel.
+// ---------------------------------------------------------------------------
+
+export const MOD_ACTION_TYPES = [
+  'mute',
+  'unmute',
+  'delete-message',
+  'ban',
+  'unban',
+  'revert-pixels',
+  'role',
+  'fill',
+  'resize',
+  'announce',
+  'clear-announcement',
+  'resolve-report',
+] as const
+export const ModActionType = z.enum(MOD_ACTION_TYPES)
+export type ModActionType = z.infer<typeof ModActionType>
+
+export const ModActionsQuery = z.object({
+  before: z.string().regex(/^\d+$/).optional(),
+})
+export type ModActionsQuery = z.infer<typeof ModActionsQuery>
+
+export const MOD_ACTIONS_PAGE_SIZE = 50
+
+export const ModAction = z.object({
+  id: z.string(),
+  createdAt: z.string(),
+  action: ModActionType,
+  /** Null if the staff member's profile was deleted. */
+  actor: AdminUserRef.nullable(),
+  target: AdminUserRef.nullable(),
+  /** Action-specific: { minutes }, { role, from }, { x1, y1, x2, y2, color }, ... */
+  details: z.record(z.unknown()),
+})
+export type ModAction = z.infer<typeof ModAction>
+
+export const ModActionsResponse = z.object({
+  actions: z.array(ModAction),
+  nextBefore: z.string().nullable(),
+})
+export type ModActionsResponse = z.infer<typeof ModActionsResponse>
+
 
 // ---------------------------------------------------------------------------
 // WebSocket messages (client -> server)
@@ -482,6 +642,13 @@ export const ServerMessage = z.discriminatedUnion('type', [
     type: z.literal('resize'),
     width: z.number(),
     height: z.number(),
+  }),
+  z.object({
+    /**
+     * Sent just before the server closes this socket because its user was banned: their
+     * sessions are already gone, so the page should show itself signed out.
+     */
+    type: z.literal('kicked'),
   }),
   z.object({
     /** Someone said something. Carries their public name only, no id or email. */

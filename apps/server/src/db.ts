@@ -96,10 +96,21 @@ export async function getProfiles(
  * goes by that name: as their display name or their email username, compared
  * case-insensitively, so nobody can pose as someone else (or claim a classmate's ID).
  *
- * The check and the write are one statement, which narrows (but, without a unique index,
- * doesn't fully close) the window for two people claiming the same name at once.
+ * The check and the write are one statement; the unique index on lower(display_name)
+ * catches two people claiming the same name at the same moment.
  */
 export async function setDisplayName(userId: string, displayName: string): Promise<boolean> {
+  try {
+    return await trySetDisplayName(userId, displayName)
+  } catch (err) {
+    if ((err as { code?: string }).code === UNIQUE_VIOLATION) return false
+    throw err
+  }
+}
+
+const UNIQUE_VIOLATION = '23505'
+
+async function trySetDisplayName(userId: string, displayName: string): Promise<boolean> {
   const rows = await sql`
     update public.profiles set display_name = ${displayName}
     where id = ${userId}
@@ -122,6 +133,16 @@ export async function recordPixel(userId: string, x: number, y: number, color: n
     insert into public.pixel_events (user_id, x, y, color, placed_at)
     values (${userId}, ${x}, ${y}, ${color}, ${placedAt})
   `
+}
+
+/** Append many placements at once (a pixel revert), in chunks to keep each statement small. */
+export async function recordPixels(
+  userId: string, pixels: { x: number; y: number; color: number }[], placedAt = new Date(),
+): Promise<void> {
+  for (let i = 0; i < pixels.length; i += 5_000) {
+    const rows = pixels.slice(i, i + 5_000).map((p) => ({ user_id: userId, x: p.x, y: p.y, color: p.color, placed_at: placedAt }))
+    await sql`insert into public.pixel_events ${sql(rows, 'user_id', 'x', 'y', 'color', 'placed_at')}`
+  }
 }
 
 /** Record an admin region fill, so pixel lookups know the old placers were overwritten. */

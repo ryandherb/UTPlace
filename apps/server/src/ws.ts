@@ -25,6 +25,36 @@ function sendToAll(data: string) {
   for (const socket of sockets) safeSend(socket, data)
 }
 
+/** This instance's sockets for each logged-in user, so a ban can close them. */
+const userSockets = new Map<string, Set<WebSocket>>()
+
+/** Close code sent to a banned user's sockets (4000-4999 is for applications). */
+const KICKED_CLOSE_CODE = 4001
+
+function trackUserSocket(userId: string, socket: WebSocket) {
+  let set = userSockets.get(userId)
+  if (!set) userSockets.set(userId, (set = new Set()))
+  set.add(socket)
+}
+
+function untrackUserSocket(userId: string, socket: WebSocket) {
+  const set = userSockets.get(userId)
+  if (!set) return
+  set.delete(socket)
+  if (set.size === 0) userSockets.delete(userId)
+}
+
+/** Called for every message on the kick channel: close that user's sockets on this instance. */
+function kickLocal(userId: string) {
+  const set = userSockets.get(userId)
+  if (!set) return
+  const kicked: ServerMessage = { type: 'kicked' }
+  for (const socket of set) {
+    safeSend(socket, JSON.stringify(kicked))
+    socket.close(KICKED_CLOSE_CODE, 'Signed out by a moderator')
+  }
+}
+
 /** Sockets are pinged this often; one that hasn't answered the previous ping is dropped. */
 const PING_INTERVAL_MS = 30_000
 const alive = new WeakSet<WebSocket>()
@@ -67,6 +97,17 @@ export async function publishPixel(x: number, y: number, color: number): Promise
   await redis.publish(keys.pixelChannel, JSON.stringify(msg))
 }
 
+/** Broadcast many pixels at once (one round trip to Redis). */
+export async function publishPixels(pixels: { x: number; y: number; color: number }[]): Promise<void> {
+  if (pixels.length === 0) return
+  const pipeline = redis.pipeline()
+  for (const { x, y, color } of pixels) {
+    const msg: ServerMessage = { type: 'pixel', x, y, color }
+    pipeline.publish(keys.pixelChannel, JSON.stringify(msg))
+  }
+  await pipeline.exec()
+}
+
 export async function publishRegion(x1: number, y1: number, x2: number, y2: number, color: number) {
   const msg: ServerMessage = { type: 'region', x1, y1, x2, y2, color }
   await redis.publish(keys.pixelChannel, JSON.stringify(msg))
@@ -97,10 +138,11 @@ export async function clearAnnouncement(): Promise<void> {
 }
 
 export async function registerWebSocket(app: FastifyInstance): Promise<void> {
-  await subscriber.subscribe(keys.pixelChannel, keys.chatChannel)
+  await subscriber.subscribe(keys.pixelChannel, keys.chatChannel, keys.kickChannel)
   subscriber.on('message', (channel, message) => {
     if (channel === keys.pixelChannel) sendToAll(message)
     else if (channel === keys.chatChannel) deliverChat(message)
+    else if (channel === keys.kickChannel) kickLocal(message)
   })
 
   const stopHeartbeat = startPresenceHeartbeat(
@@ -161,6 +203,12 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
       app.log.error(err, 'Failed to read session for WebSocket')
       return null
     })
+    void user.then((u) => {
+      if (!u) return
+      // Closed while the session lookup ran: nothing to kick later.
+      if (socket.readyState !== socket.OPEN) return
+      trackUserSocket(u.id, socket)
+    })
     const presence = user.then((u) => addConnection(u?.id ?? null))
     presence
       .then(async () => {
@@ -181,6 +229,7 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
 
     socket.on('close', () => {
       sockets.delete(socket)
+      void user.then((u) => u && untrackUserSocket(u.id, socket))
       const left = (perIp.get(ip) ?? 1) - 1
       if (left > 0) perIp.set(ip, left)
       else perIp.delete(ip)
