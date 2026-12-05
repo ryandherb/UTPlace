@@ -271,7 +271,7 @@ function App() {
       {announcement && (
         <AnnouncementBanner announcement={announcement} onDismiss={() => setAnnouncement(null)} />
       )}
-      <CanvasView ref={canvasRef} canvas={canvas} onPixelClick={handlePixelClick} onHoverPixel={setHover} />
+      <CanvasView ref={canvasRef} canvas={canvas} onPixelClick={handlePixelClick} onHoverPixel={setHover} syncUrl />
       {historyOpen && <HistoryExport onClose={() => setHistoryOpen(false)} />}
       <PixelTooltip hover={hover} isAdmin={isAdmin} />
       {chatOpen && (

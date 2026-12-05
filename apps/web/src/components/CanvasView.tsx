@@ -1,6 +1,7 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { PALETTE } from '@utplace/shared'
 import type { CanvasData } from '../lib/api.ts'
+import { readViewSpot, viewSpotUrl, writeViewSpot, type ViewSpot } from '../lib/viewUrl.ts'
 
 /** Imperative handle exposed via `ref` for painting live updates. */
 export interface CanvasHandle {
@@ -28,6 +29,11 @@ interface Props {
   onHoverPixel?: (hover: HoverPixel | null) => void
   /** Disable placing pixels when this view is used for a replay preview. */
   interactive?: boolean
+  /**
+   * Open at the `?x=&y=&zoom=` spot in the URL, keep it updated as the user pans and zooms,
+   * and show a "Copy link" button. For the main board only.
+   */
+  syncUrl?: boolean
 }
 
 /**
@@ -37,14 +43,17 @@ interface Props {
  * CSS scales it up with `image-rendering: pixelated` so it stays crisp.
  * Wheel zooms toward the cursor and dragging pans, via a CSS transform on a wrapper div.
  */
-export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel, interactive = true }: Props) {
+export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel, interactive = true, syncUrl = false }: Props) {
   // Before the first load, a 1x1 placeholder; nothing is drawn or clickable until data arrives.
   const width = canvas?.width ?? 1
   const height = canvas?.height ?? 1
   const ref = useRef<HTMLCanvasElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const boardRef = useRef<HTMLDivElement>(null)
-  const [view, setView] = useState({ x: 0, y: 0, zoom: 1 })
+  const [view, setView] = useState(INITIAL_VIEW)
+  // The URL's spot is applied once, on the first load that has real dimensions.
+  const urlApplied = useRef(false)
+  const [copied, setCopied] = useState<'ok' | 'failed' | null>(null)
   const [dragging, setDragging] = useState(false)
   // Active pointer drag; `moved` flips once it passes DRAG_THRESHOLD so the trailing click is ignored.
   const drag = useRef<{ id: number; startX: number; startY: number; lastX: number; lastY: number; moved: boolean } | null>(null)
@@ -76,6 +85,51 @@ export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel,
     }
     ctx.putImageData(img, 0, 0);
   }, [canvas])
+
+  // Jump to the shared spot before the first paint, so the board doesn't flash at the default view.
+  useLayoutEffect(() => {
+    if (!syncUrl || !canvas || urlApplied.current) return
+    urlApplied.current = true
+    const spot = readViewSpot()
+    const geo = measure(wrapRef.current, boardRef.current, ref.current, canvas.width)
+    if (!spot || !geo) return
+    const zoom = clamp(spot.zoom, MIN_ZOOM, MAX_ZOOM)
+    const x = clamp(spot.x, 0, canvas.width - 1)
+    const y = clamp(spot.y, 0, canvas.height - 1)
+    const cell = geo.base * zoom
+    setView({ zoom, x: geo.centerX - (x + 0.5) * cell, y: geo.centerY - (y + 0.5) * cell })
+  }, [syncUrl, canvas])
+
+  // Mirror the view into the URL, debounced: browsers throttle replaceState (Safari throws past 100 per 10 s).
+  useEffect(() => {
+    if (!syncUrl || !canvas || view === INITIAL_VIEW) return
+    const t = setTimeout(() => {
+      const geo = measure(wrapRef.current, boardRef.current, ref.current, canvas.width)
+      if (geo) writeViewSpot(centerSpot(geo, view, canvas.width, canvas.height))
+    }, URL_WRITE_DELAY)
+    return () => clearTimeout(t)
+  }, [syncUrl, canvas, view])
+
+  useEffect(() => {
+    if (!copied) return
+    const t = setTimeout(() => setCopied(null), 2000)
+    return () => clearTimeout(t)
+  }, [copied])
+
+  async function copyLink() {
+    const geo = measure(wrapRef.current, boardRef.current, ref.current, width)
+    if (!geo || !canvas) return
+    const spot = centerSpot(geo, view, width, height)
+    const url = viewSpotUrl(spot)
+    writeViewSpot(spot)
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied('ok')
+    } catch {
+      // No clipboard access (insecure origin or denied); the address bar has the link now.
+      setCopied('failed')
+    }
+  }
 
   useImperativeHandle(
     handleRef,
@@ -221,14 +275,62 @@ export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel,
         />
       </div>
       {hoverBox && <div className="pixel-hover" style={hoverBox} />}
+      {syncUrl && canvas && (
+        <button
+          type="button"
+          className="header-button copy-link"
+          // Keep the click from starting a pan, and the board from showing a hover box under the button.
+          onPointerDown={e => e.stopPropagation()}
+          onPointerMove={e => e.stopPropagation()}
+          onPointerEnter={clearHover}
+          onClick={copyLink}
+          title="Copy a link to the middle of the current view"
+        >
+          {copied === 'ok' ? 'Link copied' : copied === 'failed' ? 'Copy from the address bar' : 'Copy link to this spot'}
+        </button>
+      )}
     </div>
   )
 }
 
+const INITIAL_VIEW = { x: 0, y: 0, zoom: 1 }
+const URL_WRITE_DELAY = 300
 const MIN_ZOOM = 0.5
 const MAX_ZOOM = 40
 const ZOOM_SPEED = 0.0015
 const DRAG_THRESHOLD = 4
+
+/**
+ * Layout numbers for converting between the view transform and board pixels:
+ * `base` is one board pixel's size in CSS px at zoom 1, and (centerX, centerY) is the
+ * middle of the viewport measured from the board's untransformed top-left corner.
+ */
+interface Geometry {
+  base: number
+  centerX: number
+  centerY: number
+}
+
+function measure(
+  wrap: HTMLElement | null, board: HTMLElement | null, el: HTMLElement | null, width: number,
+): Geometry | null {
+  if (!wrap || !board || !el || !el.clientWidth) return null
+  return {
+    base: el.clientWidth / width,
+    centerX: wrap.clientWidth / 2 - board.offsetLeft,
+    centerY: wrap.clientHeight / 2 - board.offsetTop,
+  }
+}
+
+/** The board pixel at the middle of the viewport, plus the zoom. */
+function centerSpot(geo: Geometry, view: { x: number; y: number; zoom: number }, width: number, height: number): ViewSpot {
+  const cell = geo.base * view.zoom
+  return {
+    x: clamp(Math.floor((geo.centerX - view.x) / cell), 0, width - 1),
+    y: clamp(Math.floor((geo.centerY - view.y) / cell), 0, height - 1),
+    zoom: view.zoom,
+  }
+}
 
 function clamp(n: number, min: number, max: number) {
   return Math.min(max, Math.max(min, n))

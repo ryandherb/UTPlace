@@ -29,6 +29,7 @@ Browser (React)                     Server (Fastify)                       Redis
 - **Canvas download** (`apps/server/src/routes/canvas.ts`): `/api/canvas` is gzipped when the browser accepts it, and the compressed copy is cached until the board changes. It also has a weak ETag (a hash of the size and the bytes) with `cache-control: no-cache`, so the browser checks it again each time and an unchanged board comes back as an empty 304.
 - **No missed pixels at load** (`apps/web/src/App.tsx`): the page opens the socket first and downloads the canvas each time the socket opens (first load, reconnect, account switch) or the canvas is resized. Pixel and region messages that arrive while the download is in flight are held and applied on top of it, so no pixel is lost between the download and the live feed. If the socket hasn't opened after 5 s, the board loads anyway.
 - **Reconnects** (`apps/web/src/lib/socket.ts`): after a drop, the first retry waits 1–3 s at random, and later retries back off exponentially with jitter. This spreads out the wave of reconnects and canvas reloads after a deploy.
+- **Shareable links** (`apps/web/src/lib/viewUrl.ts`, `CanvasView.tsx`): the URL keeps `?x=&y=&zoom=`, the board pixel at the middle of the view and the zoom level. It updates 300 ms after you stop panning or zooming, without adding history entries. A page opened with those params starts centered there, with out-of-range values clamped to the board. The **Copy link to this spot** button at the board's bottom-right copies the link. If the clipboard is blocked, the button says to copy from the address bar.
 - **Cooldown:** `SET cooldown:<userId> 1 NX EX <seconds>` checks and starts the cooldown in one atomic command.
 - **Auth (Supabase email + password):** students sign up with an `@<ALLOWED_EMAIL_DOMAIN>` address and confirm it once by email. After that, signing in sends no email. The browser signs in with Supabase and posts the access token to `POST /auth/exchange`. The server verifies the token, checks that the email is confirmed and on the allowed domain, and sets its own signed session cookie (stored in Redis for 30 days). Password resets go through Supabase's email link.
 - **Turning email confirmation off and on:** if confirmation emails can't be delivered, turn off **Authentication → Sign In / Providers → Email → Confirm email** in Supabase. Also set `VITE_EMAIL_CONFIRMATION=off` in the web env and rebuild, which hides password reset because it needs email too. New sign-ups are then confirmed right away and logged straight in, and the server still checks the domain. To turn confirmation back on, reverse both steps. Accounts created while confirmation was off never proved they own their inbox. You can find them by `created_at` in `auth.users`.
@@ -118,7 +119,6 @@ CRON_TZ=America/Chicago
 ## In development
 
 **Quality of life**
-- **Shareable links:** keep `?x=&y=&zoom=` in the URL as you pan, plus a "copy link to this spot" button.
 - **Small fixes:**
   - If the live broadcast fails after a pixel is written, log it instead of returning 500.
   - Clamp a negative PTTL in `cooldown.ts`.
