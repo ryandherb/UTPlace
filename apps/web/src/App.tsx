@@ -12,6 +12,7 @@ import { clearAuthHash, supabase, urlAuthError, urlAuthType } from './lib/supaba
 import AdminPanel from './components/AdminPanel.tsx'
 import { AnnouncementBanner } from './components/AnnouncementBanner.tsx'
 import { OnlineButton } from './components/OnlineButton.tsx'
+import { LeaderboardButton } from './components/LeaderboardButton.tsx'
 import { DisplayNameEditor } from './components/DisplayNameEditor.tsx'
 import { type Announcement, isDismissed } from './lib/announcement.ts'
 import { ChatPanel } from './components/ChatPanel.tsx'
@@ -250,6 +251,7 @@ function App() {
           <HeaderButton aria-pressed={historyOpen} onClick={() => setHistoryOpen(true)}>
             History
           </HeaderButton>
+          <LeaderboardButton signedIn={userEmail !== null} />
         </div>
         {isAdmin &&
           <AdminPanel size={canvas} />

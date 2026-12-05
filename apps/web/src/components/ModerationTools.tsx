@@ -482,6 +482,7 @@ function describe(a: ModAction): ReactNode {
       const extra = num(d, 'closedReports')
       return <>{how} a report about {target}{extra ? ` (closed ${extra} reports)` : ''}</>
     }
+    case 'wipe-leaderboard': return <>wiped the leaderboard</>
   }
 }
 

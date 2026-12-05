@@ -13,6 +13,8 @@ import type {
   DisplayNameBody,
   DisplayNameResponse,
   ExchangeBody,
+  LeaderboardResponse,
+  LeaderboardWindow,
   MeResponse,
   ModActionsResponse,
   ModerationResponse,
@@ -132,6 +134,16 @@ export async function getPixelInfo(x: number, y: number): Promise<PixelInfoRespo
 /** Public: names of who's online (no emails). */
 export async function getPublicOnline(): Promise<PublicOnlineResponse> {
   return json(await fetch('/api/online'))
+}
+
+/** Top placers for a window, plus your own rank when signed in. */
+export async function getLeaderboard(window: LeaderboardWindow): Promise<LeaderboardResponse> {
+  return json(await fetch(`/api/leaderboard?window=${window}`))
+}
+
+/** Admin only: reset every leaderboard window. */
+export async function wipeLeaderboard(): Promise<{ ok: boolean }> {
+  return json(await fetch('/api/admin/leaderboard', { method: 'DELETE' }))
 }
 
 /** Admin only: who's connected right now. */

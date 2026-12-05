@@ -10,7 +10,7 @@ import {
   type SuspectAccount,
   type SuspiciousResponse,
 } from '@utplace/shared'
-import { announce, clearAnnouncement, fillRegion, getOnline, getSuspicious, resizeCanvas } from '../lib/api.ts'
+import { announce, clearAnnouncement, fillRegion, getOnline, getSuspicious, resizeCanvas, wipeLeaderboard } from '../lib/api.ts'
 import { Palette } from './Palette.tsx'
 import { HeaderButton } from './HeaderButton.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
@@ -22,8 +22,8 @@ import { errorMessage, type Status } from '../lib/adminStatus.ts'
  * broadcast a banner (POST/DELETE /api/admin/announce), work the report queue, look up,
  * ban, mute and change the role of users, review suspicious accounts
  * (GET /api/admin/suspicious), read the moderation log, and, in the danger zone, fill a rectangle with one color
- * (POST /api/admin/region) or resize the canvas (POST /api/admin/resize). Both danger
- * zone actions go through a confirmation dialog first. The server re-checks the role,
+ * (POST /api/admin/region), resize the canvas (POST /api/admin/resize) or wipe the
+ * leaderboard (DELETE /api/admin/leaderboard). Danger zone actions go through a confirmation dialog first. The server re-checks the role,
  * so hiding this component is only cosmetic.
  */
 
@@ -84,6 +84,7 @@ export default function AdminPanel({ size }: { size: CanvasSize | null }) {
                 <div className="admin-danger-tools">
                   <FillForm size={size} />
                   {size && <ResizeForm key={`${size.width}x${size.height}`} size={size} />}
+                  <WipeLeaderboardForm />
                 </div>
               </section>
             </div>
@@ -453,6 +454,68 @@ function ResizeForm({ size }: { size: CanvasSize }) {
           ) : (
             <p>The new area starts blank (white).</p>
           )}
+        </ConfirmDialog>
+      )}
+    </form>
+  )
+}
+
+/** Reset every leaderboard window. The canvas and pixel history are untouched. */
+function WipeLeaderboardForm() {
+  const [status, setStatus] = useState<Status>({ kind: 'idle' })
+  const [confirming, setConfirming] = useState(false)
+  const sending = status.kind === 'sending'
+
+  async function wipe() {
+    setConfirming(false)
+    setStatus({ kind: 'sending' })
+    try {
+      await wipeLeaderboard()
+      setStatus({ kind: 'done', message: 'Leaderboard wiped.' })
+    } catch (err) {
+      setStatus({ kind: 'error', message: errorMessage(err, 'Wipe failed.') })
+    }
+  }
+
+  return (
+    <form
+      className="admin-section admin-danger-tool"
+      onSubmit={(e) => {
+        e.preventDefault()
+        setConfirming(true)
+      }}
+    >
+      <h3>Wipe leaderboard</h3>
+      <span className="admin-size">
+        Resets everyone's count to zero in every window: today, this week and all time.
+      </span>
+
+      <div className="admin-actions">
+        <button type="submit" className="admin-confirm-danger" disabled={sending}>
+          {sending ? 'Wiping…' : 'Wipe…'}
+        </button>
+      </div>
+
+      {status.kind === 'done' && (
+        <p className="login-message login-message--success" role="status">{status.message}</p>
+      )}
+      {status.kind === 'error' && (
+        <p className="login-message login-message--error" role="alert">{status.message}</p>
+      )}
+
+      {confirming && (
+        <ConfirmDialog
+          title="Wipe the leaderboard?"
+          confirmLabel="Wipe leaderboard"
+          typeToConfirm="WIPE"
+          onConfirm={wipe}
+          onCancel={() => setConfirming(false)}
+        >
+          <p>
+            Every count in <strong>today, this week and all time</strong> goes back to zero for
+            everyone. The canvas and pixel history aren't touched.
+          </p>
+          <p>There is no undo: the old counts can't be restored.</p>
         </ConfirmDialog>
       )}
     </form>

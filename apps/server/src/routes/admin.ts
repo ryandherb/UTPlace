@@ -21,6 +21,7 @@ import {
 } from "@utplace/shared";
 import { z } from "zod";
 import { getSuspicious } from "../abuse";
+import { wipeLeaderboard } from "../leaderboard";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { unmuteUser } from "../chat";
 import {
@@ -163,6 +164,14 @@ export async function adminRoutes(app: FastifyInstance) {
         logModAction(req.log, req.user!.id, 'resize', null, { width, height });
 
         return { ok: true, width, height }
+    })
+
+    /** DELETE /api/admin/leaderboard: reset every window (today, this week, all time). */
+    app.delete('/api/admin/leaderboard', async (req) => {
+        const deletedKeys = await wipeLeaderboard();
+        req.log.info({ adminId: req.user!.id, deletedKeys }, 'leaderboard wiped');
+        logModAction(req.log, req.user!.id, 'wipe-leaderboard', null);
+        return { ok: true }
     })
 
     // -----------------------------------------------------------------------
