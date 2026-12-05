@@ -16,6 +16,7 @@ import { DisplayNameEditor } from './components/DisplayNameEditor.tsx'
 import { type Announcement, isDismissed } from './lib/announcement.ts'
 import { ChatPanel } from './components/ChatPanel.tsx'
 import { chatReducer, initialChatState, isChatMessage } from './lib/chat.ts'
+import { applyBoardUpdates, type BoardUpdate } from './lib/boardUpdates.ts'
 import { HistoryExport } from './components/HistoryExport.tsx'
 import { HeaderButton } from './components/HeaderButton.tsx'
 import { Link } from 'react-router'
@@ -49,6 +50,13 @@ function App() {
   const chatJoinSent = useRef(false)
 
   const canvasRef = useRef<CanvasHandle>(null)
+  /**
+   * Live pixel updates received while GET /api/canvas is in flight, or null when no load is.
+   * The download may predate them, so they are applied to it before it is shown.
+   */
+  const pendingUpdates = useRef<BoardUpdate[] | null>(null)
+  /** Bumped by each canvas load, so only the newest one is shown. */
+  const canvasLoadId = useRef(0)
 
   async function refreshMe() {
     try {
@@ -106,30 +114,50 @@ function App() {
         clearAuthHash()
       })
       .finally(() => refreshMe())
-    getCanvas().then(setCanvas)
   }, [])
 
   // The server reads who we are from the session cookie when the socket opens (for the
   // admin "who's online" list), so open a fresh socket whenever we log in or out.
   const socketIdentity = userEmail ?? ''
-  const hasOpenedSocket = useRef(false)
 
   useEffect(() => {
     if (!authReady) return
 
-    /** Pixels sent while we had no socket were never delivered; reload the full canvas. */
-    function reloadCanvas(reason: string) {
+    /**
+     * Download the whole canvas. Call it once the socket is open: pixels placed while
+     * the download is in flight are held in pendingUpdates and applied on top, so none
+     * fall in the gap between the snapshot and the live feed.
+     */
+    function loadCanvas(reason: string) {
+      const id = ++canvasLoadId.current
+      pendingUpdates.current = []
       clearPixelInfo()
       getCanvas()
-        .then(setCanvas)
-        .catch((err) => console.error(`GET /api/canvas failed after ${reason}`, err))
+        .then((next) => {
+          if (id !== canvasLoadId.current) return
+          applyBoardUpdates(next, pendingUpdates.current ?? [])
+          pendingUpdates.current = null
+          setCanvas(next)
+        })
+        .catch((err) => {
+          if (id === canvasLoadId.current) pendingUpdates.current = null
+          console.error(`GET /api/canvas failed (${reason})`, err)
+        })
     }
+
+    // If the socket can't connect (e.g. a network that blocks WebSockets), still show the
+    // board. When the socket does open, it loads again with the live feed lined up.
+    let opened = false
+    const fallback = setTimeout(() => {
+      if (!opened) loadCanvas('socket not open yet')
+    }, 5_000)
 
     const socket = connectSocket({
       onOpen: () => {
-        // The first socket of the page load lines up with the initial canvas fetch.
-        if (hasOpenedSocket.current) reloadCanvas('switching account')
-        hasOpenedSocket.current = true
+        // Every open: the first load, a reconnect, or a new account. Pixels sent while we
+        // had no socket were never delivered, so take a fresh copy of the board.
+        opened = true
+        loadCanvas('socket opened')
 
         // The server forgets chat membership with the old socket; join again.
         if (chatOpenRef.current) {
@@ -141,9 +169,11 @@ function App() {
         if (isChatMessage(msg)) {
           dispatchChat({ type: 'server', msg })
         } else if (msg.type === 'pixel') {
+          pendingUpdates.current?.push(msg)
           canvasRef.current?.paintPixel(msg.x, msg.y, msg.color)
           invalidatePixel(msg.x, msg.y)
         } else if (msg.type === 'region') {
+          pendingUpdates.current?.push(msg)
           canvasRef.current?.paintRegion(msg.x1, msg.y1, msg.x2, msg.y2, msg.color)
           invalidateRegion(msg.x1, msg.y1, msg.x2, msg.y2)
         } else if (msg.type === 'announcement') {
@@ -164,17 +194,14 @@ function App() {
           setAuthNotice('You were signed out by a moderator.')
           setShowLoginForm(true)
         } else if (msg.type === 'resize') {
-          clearPixelInfo()
           setHover(null)
-          getCanvas()
-            .then(setCanvas)
-            .catch((err) => console.error('GET /api/canvas failed after resize', err))
+          loadCanvas('resize')
         }
       },
-      onReconnect: () => reloadCanvas('reconnect'),
     })
     socketRef.current = socket
     return () => {
+      clearTimeout(fallback)
       socket.close()
       if (socketRef.current === socket) socketRef.current = null
     }

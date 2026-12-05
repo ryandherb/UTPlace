@@ -1,18 +1,23 @@
 import { type ClientMessage, ServerMessage } from '@utplace/shared'
 
-const INITIAL_BACKOFF_MS = 500
+/**
+ * The first retry after a drop waits 1–3 s. When a deploy restarts the server, every
+ * client drops at the same moment; spreading them out keeps the reconnects (and the
+ * canvas reloads that follow) from all landing on the new process at once.
+ */
+const FIRST_RETRY_MIN_MS = 1_000
+const FIRST_RETRY_SPREAD_MS = 2_000
+const BACKOFF_BASE_MS = 2_000
 const MAX_BACKOFF_MS = 30_000
 
 type SocketHandlers = {
-  /** Called every time the socket opens, including the first time and after reconnects. */
+  /**
+   * Called every time the socket opens, including the first time and after reconnects.
+   * Messages sent while there was no socket are lost, so re-fetch state here (e.g. /api/canvas).
+   */
   onOpen?: () => void
   /** Called for every valid server message. */
   onMessage: (msg: ServerMessage) => void
-  /**
-   * Called when the socket reconnects after a drop (not on the first connect).
-   * Use it to re-fetch state that may have changed while offline, e.g. /api/canvas.
-   */
-  onReconnect?: () => void
 }
 
 export type SocketHandle = {
@@ -26,13 +31,12 @@ export type SocketHandle = {
   send: (msg: ClientMessage) => boolean
 }
 
-export function connectSocket({ onOpen, onMessage, onReconnect }: SocketHandlers): SocketHandle {
+export function connectSocket({ onOpen, onMessage }: SocketHandlers): SocketHandle {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
   const url = `${proto}://${location.host}/ws`
 
   let ws: WebSocket | null = null
   let stopped = false
-  let hasConnected = false
   let attempt = 0
   let retryTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -44,8 +48,6 @@ export function connectSocket({ onOpen, onMessage, onReconnect }: SocketHandlers
     socket.addEventListener('open', () => {
       attempt = 0
       onOpen?.()
-      if (hasConnected) onReconnect?.()
-      hasConnected = true
     })
 
     socket.addEventListener('message', (event) => {
@@ -69,10 +71,11 @@ export function connectSocket({ onOpen, onMessage, onReconnect }: SocketHandlers
   }
 
   function scheduleReconnect() {
-    // Exponential backoff with full jitter, so clients don't all reconnect at once
-    // when the server comes back.
-    const cap = Math.min(MAX_BACKOFF_MS, INITIAL_BACKOFF_MS * 2 ** attempt)
-    const delay = Math.random() * cap
+    // First retry in 1–3 s, then exponential backoff with full jitter, so clients
+    // don't all reconnect at once when the server comes back.
+    const delay = attempt === 0
+      ? FIRST_RETRY_MIN_MS + Math.random() * FIRST_RETRY_SPREAD_MS
+      : Math.random() * Math.min(MAX_BACKOFF_MS, BACKOFF_BASE_MS * 2 ** attempt)
     attempt++
     retryTimer = setTimeout(connect, delay)
   }
