@@ -272,7 +272,7 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
         .then((u) => {
           if (msg.type === 'chat-join') return joinChat(socket, u)
           if (msg.type === 'chat-leave') return leaveChat(socket)
-          return sendChat(socket, msg.text)
+          return sendChat(app.log, socket, msg.text)
         })
         .catch((err) => app.log.error(err, `Failed to handle ${msg.type}`))
     })

@@ -128,10 +128,6 @@ To make CI a real gate, work on branches and open pull requests, then turn on br
 ## In development
 
 **Quality of life**
-- **Small fixes:**
-  - If the live broadcast fails after a pixel is written, log it instead of returning 500.
-  - Clamp a negative PTTL in `cooldown.ts`.
-  - Route `console.error` in `chat.ts` through the logger.
 - **Extras:** a leaderboard and an optional browser notification when your cooldown ends.
 
 ## Scripts (root)

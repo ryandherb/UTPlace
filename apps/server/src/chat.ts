@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { WebSocket } from 'ws'
+import type { FastifyBaseLogger } from 'fastify'
 import { Profanity } from '@2toad/profanity'
 import {
   CHAT_DUPLICATE_WINDOW_SECONDS,
@@ -58,7 +59,7 @@ function spamDigest(text: string): string {
  * automatic report. Returns the mute's end time if this strike muted them.
  */
 async function addSpamStrike(
-  userId: string, getRole: () => Promise<Role>, why: string, text: string,
+  log: FastifyBaseLogger, userId: string, getRole: () => Promise<Role>, why: string, text: string,
 ): Promise<number | null> {
   const key = keys.chatStrikes(userId)
   const results = await redis.multi().incr(key).expire(key, CHAT_SPAM_STRIKE_WINDOW_SECONDS, 'NX').exec()
@@ -72,7 +73,7 @@ async function addSpamStrike(
     true,
     `Auto-muted ${CHAT_SPAM_MUTE_MINUTES} min by the spam filter (${why}).`,
     { messageText: text },
-  ).catch((err) => console.error('Failed to auto-report user', userId, err))
+  ).catch((err) => log.error({ err, userId }, 'Failed to auto-report user'))
   return Date.now() + CHAT_SPAM_MUTE_MINUTES * 60_000
 }
 
@@ -177,7 +178,7 @@ export function leaveChat(socket: WebSocket): Promise<void> {
   })
 }
 
-export function sendChat(socket: WebSocket, text: string): Promise<void> {
+export function sendChat(log: FastifyBaseLogger, socket: WebSocket, text: string): Promise<void> {
   if ((pending.get(socket) ?? 0) >= MAX_PENDING) return Promise.resolve()
   return serialize(socket, async () => {
     const entry = joined.get(socket)
@@ -205,7 +206,7 @@ export function sendChat(socket: WebSocket, text: string): Promise<void> {
 
     const roleOf = async () => (await getAccess(user.id))?.role ?? 'user'
     if (count > CHAT_RATE_LIMIT_COUNT) {
-      const mutedUntil = await addSpamStrike(user.id, roleOf, 'sending too fast', text)
+      const mutedUntil = await addSpamStrike(log, user.id, roleOf, 'sending too fast', text)
       if (mutedUntil) return sendTo(socket, { type: 'chat-error', reason: 'muted', until: mutedUntil })
       return sendTo(socket, { type: 'chat-error', reason: 'rate-limited', until: Date.now() + windowMs })
     }
@@ -220,7 +221,7 @@ export function sendChat(socket: WebSocket, text: string): Promise<void> {
       keys.chatDuplicate(user.id, spamDigest(text)), '1', 'EX', CHAT_DUPLICATE_WINDOW_SECONDS, 'NX',
     )
     if (fresh !== 'OK') {
-      const mutedUntil = await addSpamStrike(user.id, async () => role, 'repeating messages', text)
+      const mutedUntil = await addSpamStrike(log, user.id, async () => role, 'repeating messages', text)
       if (mutedUntil) return sendTo(socket, { type: 'chat-error', reason: 'muted', until: mutedUntil })
       return sendTo(socket, { type: 'chat-error', reason: 'duplicate' })
     }
@@ -236,7 +237,7 @@ export function sendChat(socket: WebSocket, text: string): Promise<void> {
     // Report in the background: a failed insert must not stop the (censored) message going out.
     if (profanity.exists(text)) {
       reportUser(user.id, true, 'Auto-reported by the profanity filter.', { messageText: text }).catch((err) =>
-        console.error('Failed to auto-report user', user.id, err),
+        log.error({ err, userId: user.id }, 'Failed to auto-report user'),
       )
     }
 
