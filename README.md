@@ -93,11 +93,6 @@ Connected clients reload the board automatically.
 
 ## In development
 
-These are planned but not built yet.
-
-**Moderation tools**
-- **Commit the database schema:** dump the Supabase schema to `supabase/schema.sql`. The indexes the queries rely on (`pixel_events(x, y, placed_at desc)`, `pixel_events(user_id, placed_at)`, and the unique index on `lower(display_name)`) are created by the moderation migration.
-
 **Quality of life**
 - **Lighter canvas download:** gzip `/api/canvas` (Caddy `encode` or `@fastify/compress`), add an ETag so unchanged boards return 304, and make the first reconnect wait 1–3 s with jitter to spread out the wave of reconnects after a deploy.
 - **No missed pixels at load:** open the socket first, hold incoming pixel messages until `GET /api/canvas` returns, then apply them.
