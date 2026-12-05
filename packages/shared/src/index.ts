@@ -128,32 +128,77 @@ export const RegionResponse = z.object({
 });
 export type RegionResponse = z.infer<typeof RegionResponse>
 
-export const DISPLAY_NAME_MIN_LENGTH = 3
-export const DISPLAY_NAME_MAX_LENGTH = 20
-/** Letters (any script), digits, spaces, and _ - . */
-const DISPLAY_NAME_PATTERN = /^[\p{L}\p{N}_.\- ]+$/u
-/** Names nobody may take, compared case-insensitively. */
-export const RESERVED_DISPLAY_NAMES = ['admin', 'administrator', 'mod', 'moderator', 'utplace', 'system', 'unknown user']
+// ---------------------------------------------------------------------------
+// Cleaning user-written text (chat, display names, announcements)
+// ---------------------------------------------------------------------------
+
+/** Line breaks, tabs and other whitespace control characters: turned into a plain space. */
+const SPACE_LIKE = /[\t\n\v\f\r\u0085\u2028\u2029]/g
+/**
+ * Removed outright:
+ *  - control characters (Cc), e.g. NUL, ESC, DEL;
+ *  - format characters (Cf): zero-width space/joiner/non-joiner, word joiner, BOM, soft
+ *    hyphen, bidi marks, overrides and isolates (U+202A–202E, U+2066–2069), and the
+ *    invisible tag characters (U+E0000 block) used to hide text;
+ *  - characters that draw as blank but count as letters: Hangul fillers and the blank
+ *    braille pattern, used to make "empty" messages and names.
+ * A zero-width joiner between two emoji is kept (see cleanText), so 👨‍👩‍👧 survives.
+ */
+const INVISIBLE = /[\p{Cc}\p{Cf}\u115F\u1160\u3164\uFFA0\u2800]/gu
+const ZWJ = '\u200D'
+const EMOJI_ZWJ_EMOJI = /(\p{Extended_Pictographic}[\uFE0E\uFE0F]?(?:\p{Emoji_Modifier})?)\u200D(?=\p{Extended_Pictographic})/gu
+/** Placeholder for a kept emoji ZWJ while INVISIBLE runs (a private-use character). */
+const KEPT_ZWJ = '\uE000'
 
 /**
- * PUT /api/me/display-name. Spaces are trimmed and collapsed; an empty string asks the
- * server for a new random name (see randomDisplayName).
+ * Normalize text a user typed before it's checked or shown to anyone: NFKC (so fullwidth
+ * "ａｄｍｉｎ" and ligatures become plain letters), whitespace controls become spaces,
+ * invisible and direction-changing characters are dropped, and the ends are trimmed.
+ * Used by the zod schemas below, so the server only ever sees cleaned text.
+ */
+export function cleanText(text: string): string {
+  return text
+    .normalize('NFKC')
+    .replace(SPACE_LIKE, ' ')
+    .replaceAll(KEPT_ZWJ, '')
+    .replace(EMOJI_ZWJ_EMOJI, `$1${KEPT_ZWJ}`)
+    .replace(INVISIBLE, '')
+    .replaceAll(KEPT_ZWJ, ZWJ)
+    .trim()
+}
+
+/** A string run through cleanText, refusing absurdly long input before doing the work. */
+function cleanString(rawMax: number) {
+  return z.string().max(rawMax).transform(cleanText)
+}
+
+export const DISPLAY_NAME_MIN_LENGTH = 3
+export const DISPLAY_NAME_MAX_LENGTH = 20
+/**
+ * ASCII letters, digits and _ only. This rules out look-alike names (a Cyrillic "аdmin"
+ * next to the real "admin") and names built from spaces or symbols.
+ */
+const DISPLAY_NAME_PATTERN = /^[A-Za-z0-9_]+$/
+/** Names nobody may take, compared case-insensitively. */
+export const RESERVED_DISPLAY_NAMES = ['admin', 'administrator', 'mod', 'moderator', 'utplace', 'system', 'unknown_user', 'unknownuser']
+
+/**
+ * PUT /api/me/display-name. The name is cleaned (cleanText) first; an empty string asks
+ * the server for a new random name (see randomDisplayName). Names set before this rule
+ * existed are left as they are until their owner changes them.
  */
 export const DisplayNameBody = z.object({
-  displayName: z
-    .string()
-    .transform((s) => s.trim().replace(/\s+/g, ' '))
-    .pipe(
-      z.union([
-        z.literal(''),
-        z
-          .string()
-          .min(DISPLAY_NAME_MIN_LENGTH, `Use at least ${DISPLAY_NAME_MIN_LENGTH} characters.`)
-          .max(DISPLAY_NAME_MAX_LENGTH, `Use at most ${DISPLAY_NAME_MAX_LENGTH} characters.`)
-          .regex(DISPLAY_NAME_PATTERN, 'Use only letters, numbers, spaces, and _ - .')
-          .refine((s) => !RESERVED_DISPLAY_NAMES.includes(s.toLowerCase()), 'That name is reserved.'),
-      ]),
-    ),
+  displayName: cleanString(200).pipe(
+    z.union([
+      z.literal(''),
+      z
+        .string()
+        .min(DISPLAY_NAME_MIN_LENGTH, `Use at least ${DISPLAY_NAME_MIN_LENGTH} characters.`)
+        .max(DISPLAY_NAME_MAX_LENGTH, `Use at most ${DISPLAY_NAME_MAX_LENGTH} characters.`)
+        .regex(DISPLAY_NAME_PATTERN, 'Use only letters A–Z, numbers and _ (no spaces).')
+        .refine((s) => !RESERVED_DISPLAY_NAMES.includes(s.toLowerCase()), 'That name is reserved.'),
+    ]),
+  ),
 })
 export type DisplayNameBody = z.input<typeof DisplayNameBody>
 
@@ -222,7 +267,7 @@ export const ANNOUNCEMENT_MAX_LENGTH = 500
 
 /** POST /api/admin/announce: show a banner to every user. */
 export const AnnounceBody = z.object({
-  message: z.string().trim().min(1).max(ANNOUNCEMENT_MAX_LENGTH),
+  message: cleanString(ANNOUNCEMENT_MAX_LENGTH * 4).pipe(z.string().min(1).max(ANNOUNCEMENT_MAX_LENGTH)),
 })
 export type AnnounceBody = z.infer<typeof AnnounceBody>
 
@@ -595,7 +640,7 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('chat-leave') }),
   z.object({
     type: z.literal('chat-send'),
-    text: z.string().trim().min(1).max(CHAT_MESSAGE_MAX_LENGTH),
+    text: cleanString(CHAT_MESSAGE_MAX_LENGTH * 4).pipe(z.string().min(1).max(CHAT_MESSAGE_MAX_LENGTH)),
   }),
 ])
 export type ClientMessage = z.input<typeof ClientMessage>

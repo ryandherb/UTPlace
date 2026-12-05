@@ -69,7 +69,7 @@ export function DisplayNameEditor({ email, displayName, onChange }: Props) {
         aria-label="Display name"
         value={draft}
         placeholder="Random name"
-        maxLength={DISPLAY_NAME_MAX_LENGTH + 10 /* room for spaces the server trims */}
+        maxLength={DISPLAY_NAME_MAX_LENGTH + 10 /* room for edge spaces the server trims */}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Escape') setEditing(false) }}
         disabled={saving}
@@ -89,7 +89,7 @@ export function DisplayNameEditor({ email, displayName, onChange }: Props) {
         Cancel
       </button>
       {error && <p className="login-message login-message--error" role="alert">{error}</p>}
-      {!error && <p className="display-name-hint">Shown to everyone. Leave empty for a random name.</p>}
+      {!error && <p className="display-name-hint">Shown to everyone. Letters A–Z, numbers and _. Leave empty for a random name.</p>}
     </form>
   )
 }
