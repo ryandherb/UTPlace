@@ -12,6 +12,7 @@ import { pixelRoutes } from './routes/pixel.ts'
 import { authRoutes } from './routes/auth.ts'
 import { adminRoutes } from './routes/admin.ts'
 import { onlineRoutes } from './routes/online.ts'
+import { leaderboardRoutes } from './routes/leaderboard.ts'
 import { chatRoutes } from './routes/chat.ts'
 import { pruneSightings } from './abuse.ts'
 import { reportRoutes } from './routes/report.ts'
@@ -69,6 +70,7 @@ await app.register(canvasRoutes)
 await app.register(pixelRoutes)
 await app.register(authRoutes)
 await app.register(onlineRoutes)
+await app.register(leaderboardRoutes)
 await app.register(adminRoutes)
 await app.register(chatRoutes)
 await app.register(reportRoutes)

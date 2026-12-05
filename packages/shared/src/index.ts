@@ -317,6 +317,45 @@ export const PublicOnlineResponse = z.object({
 })
 export type PublicOnlineResponse = z.infer<typeof PublicOnlineResponse>
 
+// ---------------------------------------------------------------------------
+// Leaderboard: pixels placed, per day / week / all time (since the last wipe).
+// ---------------------------------------------------------------------------
+
+/** How many people the public leaderboard lists. */
+export const LEADERBOARD_SIZE = 25
+/** Where "today" and "this week" (starting Monday) begin and end. */
+export const LEADERBOARD_TZ = 'America/Chicago'
+
+export const LEADERBOARD_WINDOWS = ['day', 'week', 'all'] as const
+export const LeaderboardWindow = z.enum(LEADERBOARD_WINDOWS)
+export type LeaderboardWindow = z.infer<typeof LeaderboardWindow>
+
+export const LeaderboardQuery = z.object({
+  window: LeaderboardWindow.default('day'),
+})
+export type LeaderboardQuery = z.infer<typeof LeaderboardQuery>
+
+export const LeaderboardEntry = z.object({
+  /** 1-based; people with the same count share a rank. */
+  rank: z.number(),
+  /** Public display name (see publicName). */
+  name: z.string(),
+  count: z.number(),
+})
+export type LeaderboardEntry = z.infer<typeof LeaderboardEntry>
+
+/**
+ * GET /api/leaderboard?window=: open to anyone. Like PublicOnlineResponse it carries
+ * names only, never emails or ids. `me` is the caller's own standing (null if logged
+ * out or they haven't placed in this window).
+ */
+export const LeaderboardResponse = z.object({
+  window: LeaderboardWindow,
+  entries: z.array(LeaderboardEntry),
+  me: z.object({ rank: z.number(), count: z.number() }).nullable(),
+})
+export type LeaderboardResponse = z.infer<typeof LeaderboardResponse>
+
 export const SuspectAccount = z.object({
   userId: z.string(),
   email: z.string().nullable(),
@@ -601,6 +640,7 @@ export const MOD_ACTION_TYPES = [
   'announce',
   'clear-announcement',
   'resolve-report',
+  'wipe-leaderboard',
 ] as const
 export const ModActionType = z.enum(MOD_ACTION_TYPES)
 export type ModActionType = z.infer<typeof ModActionType>

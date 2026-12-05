@@ -60,4 +60,13 @@ export const keys = {
   sighting: (userId: string, digest: string) => `sighting:${userId}:${digest}`,
   /** Held briefly by whichever instance is writing the periodic canvas snapshot. */
   snapshotLock: 'canvas:snapshot-lock',
+  /**
+   * Leaderboard sorted sets (member = user id, score = pixels placed). Every key starts with
+   * `lb:` so a wipe can find them all. Day and week are campus-time dates (see leaderboard.ts).
+   */
+  leaderboardAll: 'lb:all',
+  leaderboardDay: (date: string) => `lb:day:${date}`,
+  /** `monday` is the date of the Monday that starts the week. */
+  leaderboardWeek: (monday: string) => `lb:week:${monday}`,
+  leaderboardPattern: 'lb:*',
 } as const

@@ -91,6 +91,17 @@ export async function getProfiles(
   return new Map(rows.map((r) => [r.id, r]))
 }
 
+/** Display name and ban flag for each id that has a profile row (for public lists). */
+export async function getPublicProfiles(
+  ids: string[],
+): Promise<Map<string, { display_name: string | null; banned: boolean }>> {
+  if (ids.length === 0) return new Map()
+  const rows = await sql<{ id: string; display_name: string | null; banned: boolean }[]>`
+    select id, display_name, banned from public.profiles where id in ${sql(ids)}
+  `
+  return new Map(rows.map((r) => [r.id, r]))
+}
+
 /**
  * Set a user's display name. Returns false, changing nothing, if another user already
  * goes by that name: as their display name or their email username, compared

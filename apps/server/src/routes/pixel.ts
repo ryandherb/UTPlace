@@ -6,6 +6,7 @@ import { getSessionUser } from '../auth'
 import { tryConsume } from '../cooldown'
 import { isBanned, recordPixel } from '../db'
 import { recordSighting } from '../abuse'
+import { recordPlacement } from '../leaderboard'
 
 /** POST /api/pixel { x, y, color }: place one pixel. */
 export async function pixelRoutes(app: FastifyInstance) {
@@ -54,6 +55,10 @@ export async function pixelRoutes(app: FastifyInstance) {
     // History is best-effort: the pixel is already live, so don't fail or slow the request.
     recordPixel(user.id, x, y, color, placedAt).catch((err) => {
       req.log.error({ err, userId: user.id, x, y, color }, 'failed to record pixel event')
+    })
+    // Same for the leaderboard: a missed count isn't worth failing a placement over.
+    recordPlacement(user.id, placedAt).catch((err) => {
+      req.log.error({ err, userId: user.id }, 'failed to count placement for the leaderboard')
     })
 
     return { ok: true, nextPlaceAt: cd.nextPlaceAt } satisfies PlacePixelResponse;

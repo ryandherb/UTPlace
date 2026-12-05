@@ -42,6 +42,7 @@ Browser (React)                     Server (Fastify)                       Redis
   - **Pixel revert:** every pixel of the user's that is still showing goes back to the latest earlier placement or fill by someone else (white if none). The restored pixels are written to `pixel_events` under the admin who reverted them, so replays and the hover lookup stay correct. Up to 500 changed pixels go out live; for more, clients re-download the canvas.
   - **Moderation log:** mutes, message deletes, bans, unbans, reverts, role changes, fills, resizes, announcements and report decisions are recorded in `mod_actions`, shown read-only in the **Moderation log** tile (`GET /api/admin/mod-actions`). Writing the log is best-effort, like `pixel_events`.
 - **Clean text** (`cleanText` in `packages/shared`): chat messages, display names and announcements are NFKC-normalized, and control, zero-width, bidi-override, tag and blank-filler characters are stripped (a zero-width joiner between emoji is kept) inside the shared zod schemas, before any length, profanity or duplicate check. New display names may use only ASCII letters, digits and `_`, which stops look-alike names such as a Cyrillic "аdmin" or a fullwidth "ａｄｍｉｎ". Names set before this rule stay until their owner changes them.
+- **Leaderboard** (`apps/server/src/leaderboard.ts`, `LeaderboardButton.tsx`): the **Leaderboard** header button lists the top 25 placers for **Today**, **This week** or **All time**, by display name. Signed-in users also see their own rank. Counts are Redis sorted sets (`lb:all`, `lb:day:<date>`, `lb:week:<monday>`, with days and weeks in America/Chicago and weeks starting Monday), incremented only by `POST /api/pixel`. Admin fills and pixel reverts never count toward anyone's score. Banned users are left out of the list. `GET /api/leaderboard?window=day|week|all` caches the top list for 10 s. Admins can reset every window from **Danger zone → Wipe leaderboard** (`DELETE /api/admin/leaderboard`), which deletes every `lb:*` key and is recorded in the moderation log.
 - **Live updates go through Redis pub/sub**, so you can run more than one server process later without changing anything.
 - **Rate limits:** every HTTP route has a generous per-IP limit (600/min), and abusable routes have tighter ones: sign-in exchange, renames, reports and history replays (`apps/server/src/rateLimit.ts`). Counters live in Redis, so they're shared across instances. Each user can hold at most 5 sessions; signing in on a 6th device logs out the oldest.
 - **WebSocket limits** (`apps/server/src/ws.ts`): in production, only pages from `APP_URL` may open a socket. Each IP may hold `WS_MAX_PER_IP` sockets. A client sending frames too fast is disconnected, repeated chat joins are ignored, and clients that stop reading are dropped. The server pings every socket every 30 s and closes the ones that don't answer, so the online count doesn't fill up with dead connections.
@@ -128,7 +129,7 @@ To make CI a real gate, work on branches and open pull requests, then turn on br
 ## In development
 
 **Quality of life**
-- **Extras:** a leaderboard and an optional browser notification when your cooldown ends.
+- **Extras:** an optional browser notification when your cooldown ends.
 
 ## Scripts (root)
 
