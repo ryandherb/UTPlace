@@ -861,14 +861,48 @@ button.admin-confirm-danger:disabled {
   right: 1rem;
   bottom: 5rem;
   z-index: 20;
-  width: min(36rem, calc(100vw - 2rem));
-  height: min(24rem, calc(100vh - 10rem));
+  /* --chat-w/--chat-h are set by ChatPanel when the reader resizes it. */
+  width: min(var(--chat-w, 36rem), calc(100vw - 2rem));
+  height: min(var(--chat-h, 24rem), calc(100vh - 10rem));
+  container: chat / size;
   display: flex;
   flex-direction: column;
   background: #fff;
   border: 1px solid #e4e4e7;
   border-radius: 6px;
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+}
+
+.chat-resize {
+  position: absolute;
+  top: -5px;
+  left: -5px;
+  z-index: 1;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+  touch-action: none;
+  border-radius: 6px 0 0 0;
+}
+
+/* A small corner bracket, so the handle is findable without drawing attention. */
+.chat-resize::before {
+  content: '';
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  width: 7px;
+  height: 7px;
+  border-top: 2px solid #a1a1aa;
+  border-left: 2px solid #a1a1aa;
+  border-radius: 3px 0 0 0;
+  opacity: 0.6;
+}
+
+.chat-resize:hover::before,
+.chat-resize:focus-visible::before {
+  border-color: #52525b;
+  opacity: 1;
 }
 
 .chat-header {
@@ -882,6 +916,13 @@ button.admin-confirm-danger:disabled {
 .chat-header h2 {
   margin: 0;
   font-size: 0.95rem;
+}
+
+/* Only shown when the member list is hidden (narrow panel). */
+.chat-count {
+  display: none;
+  font-weight: 400;
+  color: #71717a;
 }
 
 .chat-body {
@@ -973,6 +1014,26 @@ button.admin-confirm-danger:disabled {
   cursor: default;
 }
 
+/* Folds a message's actions away in a narrow panel; hidden otherwise. */
+.chat-more {
+  display: none;
+  margin-left: 0.35rem;
+  padding: 0 0.3rem;
+  font: inherit;
+  line-height: 1.2;
+  color: #71717a;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.chat-more:hover,
+.chat-more[aria-expanded='true'] {
+  border-color: #e4e4e7;
+  background: #f4f4f5;
+}
+
 .chat-members {
   width: 9rem;
   overflow-y: auto;
@@ -1033,9 +1094,39 @@ button.admin-confirm-danger:disabled {
   border-radius: 4px;
 }
 
-@media (max-width: 480px) {
-  .chat-members {
+/*
+ * A narrow chat panel shows less: no member list (the count moves into the header), no
+ * timestamps, no join/part lines, and message actions behind a "⋯" button.
+ */
+@container chat (max-width: 30rem) {
+  .chat-members,
+  .chat-time,
+  .chat-line--presence {
     display: none;
+  }
+
+  .chat-count {
+    display: inline;
+  }
+
+  .chat-line:hover .chat-more,
+  .chat-line:focus-within .chat-more,
+  .chat-line--actions-open .chat-more {
+    display: inline;
+  }
+
+  /* Actions only appear once "⋯" is clicked, on their own row under the message. */
+  .chat-line:hover .chat-mod,
+  .chat-line:focus-within .chat-mod {
+    display: none;
+  }
+
+  .chat-line--actions-open .chat-mod,
+  .chat-line--actions-open:hover .chat-mod,
+  .chat-line--actions-open:focus-within .chat-mod {
+    display: flex;
+    flex-wrap: wrap;
+    margin: 0.15rem 0 0.25rem;
   }
 }
 
