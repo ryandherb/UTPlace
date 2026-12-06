@@ -1317,6 +1317,13 @@ button.admin-confirm-danger:disabled {
   color: inherit;
 }
 
+.login-hint {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.8rem;
+  color: #92400e;
+}
+
 /* Moderation tiles: reports, users, moderation log. */
 .mod-tabs {
   justify-content: flex-start;

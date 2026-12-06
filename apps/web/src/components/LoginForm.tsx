@@ -18,6 +18,17 @@ const emailsEnabled = import.meta.env.VITE_EMAIL_CONFIRMATION !== 'off'
 
 type Mode = 'signin' | 'signup' | 'forgot'
 
+/**
+ * @eid.utexas.edu isn't a mailbox: UT forwards it to whatever inbox the student chose, and
+ * forwarded mail from us often gets moved to spam there right after it arrives (it shows as
+ * delivered in Resend). @utexas.edu addresses don't have this problem.
+ */
+function isForwardedEid(email: string): boolean {
+  return email.trim().toLowerCase().endsWith('@eid.utexas.edu')
+}
+
+const EID_SPAM_TIP = "If it's not there, check the spam folder of the inbox your EID email forwards to."
+
 type Status =
   | { kind: 'idle' }
   | { kind: 'sending' }
@@ -86,14 +97,20 @@ export function LoginForm({ onLoggedIn, notice }: LoginFormProps) {
           onLoggedIn()
           return
         }
-        setStatus({ kind: 'sent', message: `Check ${email} for a link to confirm your account.` })
+        setStatus({
+          kind: 'sent',
+          message: `Check ${email} for a link to confirm your account.${isForwardedEid(email) ? ` ${EID_SPAM_TIP}` : ''}`,
+        })
         return
       }
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo: window.location.origin,
       })
       if (error) throw error
-      setStatus({ kind: 'sent', message: `If ${email} has an account, a reset link is on its way.` })
+      setStatus({
+        kind: 'sent',
+        message: `If ${email} has an account, a reset link is on its way.${isForwardedEid(email) ? ` ${EID_SPAM_TIP}` : ''}`,
+      })
     } catch (err) {
       setStatus({ kind: 'error', message: describeError(err) })
     }
@@ -166,6 +183,12 @@ export function LoginForm({ onLoggedIn, notice }: LoginFormProps) {
           </button>
         )}
       </span>
+      {mode !== 'signin' && emailsEnabled && isForwardedEid(email) && (
+        <p className="login-hint" role="status">
+          EID addresses forward to another inbox, where our emails often end up in spam. Your
+          @utexas.edu address is more reliable.
+        </p>
+      )}
       {mode === 'signup' && !emailsEnabled && (
         <p className="login-legal">
           Password reset isn't available yet, so pick a password you'll remember.
