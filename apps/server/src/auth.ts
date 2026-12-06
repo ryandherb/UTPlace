@@ -30,10 +30,14 @@ export function randomToken(bytes = 32): string {
   return randomBytes(bytes).toString('base64url')
 }
 
-/** Is this an allowed college address? ALLOWED_EMAIL_DOMAIN=* allows any address (testing only). */
+/**
+ * Is this an allowed college address? Subdomains count too, so with utexas.edu both
+ * you@utexas.edu and you@eid.utexas.edu pass. ALLOWED_EMAIL_DOMAIN=* allows any address (testing only).
+ */
 export function isAllowedEmail(email: string): boolean {
-  if (env.ALLOWED_EMAIL_DOMAIN.trim() === '*') return true
-  return email.toLowerCase().endsWith(`@${env.ALLOWED_EMAIL_DOMAIN.toLowerCase()}`)
+  if (env.ALLOWED_EMAIL_DOMAIN === '*') return true
+  const domain = email.trim().toLowerCase().split('@').pop() ?? ''
+  return domain === env.ALLOWED_EMAIL_DOMAIN || domain.endsWith(`.${env.ALLOWED_EMAIL_DOMAIN}`)
 }
 
 /**
