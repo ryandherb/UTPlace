@@ -7,7 +7,11 @@ const DEV_SESSION_SECRET = 'dev-only-secret-dev-only-secret-dev-only'
 const Env = z.object({
   PORT: z.coerce.number().default(3001),
   REDIS_URL: z.string().default('redis://localhost:6379'),
-  ALLOWED_EMAIL_DOMAIN: z.string().default('utexas.edu'),
+  /** Accepts "utexas.edu" or "@utexas.edu"; quotes, whitespace and case are ignored. */
+  ALLOWED_EMAIL_DOMAIN: z
+    .string()
+    .default('utexas.edu')
+    .transform((v) => v.trim().replace(/^["']|["']$/g, '').trim().replace(/^@+/, '').toLowerCase()),
   SESSION_SECRET: z
     .string()
     .min(32, 'SESSION_SECRET must be at least 32 chars')
