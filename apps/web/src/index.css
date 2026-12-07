@@ -1414,3 +1414,43 @@ button.admin-confirm-danger:disabled {
   bottom: 0.75rem;
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
 }
+
+/*
+ * Narrow screens: the header buttons and sign-in form don't fit on one row, so let them wrap
+ * instead of widening the page. On phones, also pin the header popovers inside the viewport
+ * (a button near the right edge would otherwise push its popover off-screen).
+ */
+@media (max-width: 1100px) {
+  .app > header {
+    flex-wrap: wrap;
+    row-gap: 0.6rem;
+  }
+
+  .brand {
+    flex-wrap: wrap;
+    row-gap: 0.5rem;
+    min-width: 0;
+  }
+
+  .login {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .login input {
+    flex: 1 1 8rem;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 720px) {
+  .online-popover,
+  .leaderboard-popover {
+    position: fixed;
+    top: auto;
+    left: 1rem;
+    right: 1rem;
+    width: auto;
+    margin-top: 0.5rem;
+  }
+}
