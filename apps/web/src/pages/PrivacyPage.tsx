@@ -4,7 +4,7 @@ const CONTACT_EMAIL = import.meta.env.VITE_CONTACT_EMAIL;
 
 export function PrivacyPage() {
   return (
-    <LegalPage title="Privacy Policy" updated="December 1, 2026">
+    <LegalPage title="Privacy Policy" updated="December 7, 2026">
       <p>
         UTPlace ("we" or "us") is a shared pixel canvas for students. This page explains what
         information we collect, how we use and store it, what other people can see, and how to
@@ -60,8 +60,9 @@ export function PrivacyPage() {
       <ul>
         <li>
           <strong>Everyone:</strong> the canvas and its full history (which pixels were placed,
-          in which colors and when, but not by whom), your display name in chat and in the
-          online list, and the chat messages you send.
+          in which colors and when, but not by whom), your display name in chat, in the online
+          list and on the leaderboard (with how many pixels you've placed), and the chat messages
+          you send.
         </li>
         <li>
           <strong>Moderators:</strong> who placed a given pixel (by email address or display name)
