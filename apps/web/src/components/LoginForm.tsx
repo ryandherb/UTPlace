@@ -19,15 +19,19 @@ const emailsEnabled = import.meta.env.VITE_EMAIL_CONFIRMATION !== 'off'
 type Mode = 'signin' | 'signup' | 'forgot'
 
 /**
- * @eid.utexas.edu isn't a mailbox: UT forwards it to whatever inbox the student chose, and
- * forwarded mail from us often gets moved to spam there right after it arrives (it shows as
- * delivered in Resend). @utexas.edu addresses don't have this problem.
+ * @eid.utexas.edu and @my.utexas.edu aren't mailboxes: UT forwards them to whatever inbox the
+ * student chose. That forwarding is currently unreliable (mail shows as delivered in Resend but
+ * often never arrives, or lands in spam). @utexas.edu addresses don't have this problem.
+ * TEMPORARY: remove the warning once UT forwarding is fixed.
  */
-function isForwardedEid(email: string): boolean {
-  return email.trim().toLowerCase().endsWith('@eid.utexas.edu')
+const FORWARDED_DOMAINS = ['@eid.utexas.edu', '@my.utexas.edu']
+
+function isForwardedAddress(email: string): boolean {
+  const e = email.trim().toLowerCase()
+  return FORWARDED_DOMAINS.some((d) => e.endsWith(d))
 }
 
-const EID_SPAM_TIP = "If it's not there, check the spam folder of the inbox your EID email forwards to."
+const FORWARDED_SPAM_TIP = "If it's not there, check the spam folder of the inbox your UT email forwards to."
 
 type Status =
   | { kind: 'idle' }
@@ -99,7 +103,7 @@ export function LoginForm({ onLoggedIn, notice }: LoginFormProps) {
         }
         setStatus({
           kind: 'sent',
-          message: `Check ${email} for a link to confirm your account.${isForwardedEid(email) ? ` ${EID_SPAM_TIP}` : ''}`,
+          message: `Check ${email} for a link to confirm your account.${isForwardedAddress(email) ? ` ${FORWARDED_SPAM_TIP}` : ''}`,
         })
         return
       }
@@ -109,7 +113,7 @@ export function LoginForm({ onLoggedIn, notice }: LoginFormProps) {
       if (error) throw error
       setStatus({
         kind: 'sent',
-        message: `If ${email} has an account, a reset link is on its way.${isForwardedEid(email) ? ` ${EID_SPAM_TIP}` : ''}`,
+        message: `If ${email} has an account, a reset link is on its way.${isForwardedAddress(email) ? ` ${FORWARDED_SPAM_TIP}` : ''}`,
       })
     } catch (err) {
       setStatus({ kind: 'error', message: describeError(err) })
@@ -183,10 +187,10 @@ export function LoginForm({ onLoggedIn, notice }: LoginFormProps) {
           </button>
         )}
       </span>
-      {mode !== 'signin' && emailsEnabled && isForwardedEid(email) && (
+      {mode !== 'signin' && emailsEnabled && isForwardedAddress(email) && (
         <p className="login-hint" role="status">
-          EID addresses forward to another inbox, where our emails often end up in spam. Your
-          @utexas.edu address is more reliable.
+          Heads up: emails to @eid.utexas.edu and @my.utexas.edu addresses may not arrive right
+          now. Please use your @utexas.edu address instead.
         </p>
       )}
       {mode === 'signup' && !emailsEnabled && (
