@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { WebSocket } from 'ws'
 import type { FastifyBaseLogger } from 'fastify'
-import { Profanity } from '@2toad/profanity'
 import {
   CHAT_DUPLICATE_WINDOW_SECONDS,
   CHAT_RATE_LIMIT_COUNT,
@@ -21,6 +20,7 @@ import { env } from './env.ts'
 import { createPresenceSet } from './presence.ts'
 import { keys, redis } from './redis.ts'
 import { reportUser } from './abuse.ts'
+import { censorProfanity, containsProfanity } from './profanityFilter.ts'
 import { safeSend } from './socketSend.ts'
 
 /**
@@ -35,9 +35,6 @@ import { safeSend } from './socketSend.ts'
  */
 
 const MESSAGE_AUTHOR_TTL_SECONDS = 60 * 60
-
-/** Whole words only: substring matching would mask parts of ordinary words mid-sentence. */
-const profanity = new Profanity({ wholeWord: true })
 
 const members = createPresenceSet(keys.chatMembers)
 
@@ -235,13 +232,13 @@ export function sendChat(log: FastifyBaseLogger, socket: WebSocket, text: string
     const badge = badgeFor(user.id, role)
 
     // Report in the background: a failed insert must not stop the (censored) message going out.
-    if (profanity.exists(text)) {
+    if (containsProfanity(text)) {
       reportUser(user.id, true, 'Auto-reported by the profanity filter.', { messageText: text }).catch((err) =>
         log.error({ err, userId: user.id }, 'Failed to auto-report user'),
       )
     }
 
-    await publish({ type: 'chat-message', id, name, badge, text: profanity.censor(text), sentAt: Date.now() })
+    await publish({ type: 'chat-message', id, name, badge, text: censorProfanity(text), sentAt: Date.now() })
   })
 }
 

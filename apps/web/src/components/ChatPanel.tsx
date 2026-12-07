@@ -1,7 +1,16 @@
-import { type FormEvent, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type CSSProperties,
+  type FormEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { CHAT_MESSAGE_MAX_LENGTH, type ChatBadge } from '@utplace/shared'
 import { deleteChatMessage, muteChatAuthor, reportChatMessage } from '../lib/api.ts'
 import type { ChatLine, ChatState } from '../lib/chat.ts'
+import { type ChatSize, clampChatSize, DEFAULT_CHAT_SIZE, loadChatSize, saveChatSize } from '../lib/chatSize.ts'
 
 const MUTE_OPTIONS = [
   { label: '5m', minutes: 5 },
@@ -50,17 +59,72 @@ type ChatPanelProps = {
   onClose: () => void
 }
 
+/** Pixels the resize handle moves per arrow key press. */
+const RESIZE_STEP = 32
+
 /**
  * The chat channel, IRC style: the screen starts empty when you join, and nothing said
  * before that (or while the panel was closed) is ever shown.
+ *
+ * The panel can be resized from its top-left corner. When it's narrow, the stylesheet
+ * (container queries on .chat) trims it down: no member list or timestamps, no join/part
+ * lines, and message actions fold behind a "⋯" button.
  */
 export function ChatPanel({ state, canSend, isMod, onSend, onClearError, onClose }: ChatPanelProps) {
   const [draft, setDraft] = useState('')
   const [modError, setModError] = useState<string | null>(null)
   /** Messages this tab has reported, so their button can show it's done. */
   const [reported, setReported] = useState<ReadonlySet<string>>(new Set())
+  /** The message whose actions are unfolded (narrow panel only). */
+  const [openActions, setOpenActions] = useState<string | null>(null)
+  const [size, setSize] = useState<ChatSize>(loadChatSize)
+  const drag = useRef<{ x: number; y: number; start: ChatSize } | null>(null)
   const logRef = useRef<HTMLOListElement>(null)
   const stickToBottom = useRef(true)
+
+  function resizeTo(next: ChatSize, save: boolean) {
+    const clamped = clampChatSize(next)
+    setSize(clamped)
+    if (save) saveChatSize(clamped)
+  }
+
+  // The panel is anchored bottom-right, so dragging the corner up/left makes it bigger.
+  function handleResizeStart(e: PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    drag.current = { x: e.clientX, y: e.clientY, start: size }
+  }
+
+  function handleResizeMove(e: PointerEvent<HTMLDivElement>) {
+    const d = drag.current
+    if (!d) return
+    resizeTo({ width: d.start.width + d.x - e.clientX, height: d.start.height + d.y - e.clientY }, false)
+  }
+
+  function handleResizeEnd() {
+    if (!drag.current) return
+    drag.current = null
+    saveChatSize(size)
+  }
+
+  function handleResizeKey(e: KeyboardEvent<HTMLDivElement>) {
+    const delta: Record<string, [number, number]> = {
+      ArrowLeft: [RESIZE_STEP, 0],
+      ArrowRight: [-RESIZE_STEP, 0],
+      ArrowUp: [0, RESIZE_STEP],
+      ArrowDown: [0, -RESIZE_STEP],
+    }
+    const [dw, dh] = delta[e.key] ?? []
+    if (dw === undefined) return
+    e.preventDefault()
+    resizeTo({ width: size.width + dw, height: size.height + dh }, true)
+  }
+
+  function resetSize() {
+    setSize(DEFAULT_CHAT_SIZE)
+    saveChatSize(null)
+  }
 
   // Follow new lines, unless the reader scrolled up to look at older ones.
   useLayoutEffect(() => {
@@ -102,13 +166,13 @@ export function ChatPanel({ state, canSend, isMod, onSend, onClearError, onClose
   function renderLine(line: ChatLine) {
     if (line.kind === 'notice') {
       return (
-        <li key={line.id} className="chat-line chat-line--notice">
+        <li key={line.id} className={`chat-line chat-line--notice${line.presence ? ' chat-line--presence' : ''}`}>
           <time className="chat-time">[{clock(line.at)}]</time> * {line.text}
         </li>
       )
     }
     return (
-      <li key={line.id} className="chat-line">
+      <li key={line.id} className={`chat-line${openActions === line.id ? ' chat-line--actions-open' : ''}`}>
         <time className="chat-time">[{clock(line.at)}]</time>{' '}
         {line.badge && (
           <>
@@ -118,6 +182,17 @@ export function ChatPanel({ state, canSend, isMod, onSend, onClearError, onClose
           </>
         )}
         <span className="chat-name">&lt;{line.name}&gt;</span> <span className="chat-text">{line.text}</span>
+        {(canSend || isMod) && (
+          <button
+            type="button"
+            className="chat-more"
+            aria-label={`Actions for ${line.name}'s message`}
+            aria-expanded={openActions === line.id}
+            onClick={() => setOpenActions((cur) => (cur === line.id ? null : line.id))}
+          >
+            ⋯
+          </button>
+        )}
         {(canSend || isMod) && (
           <span className="chat-mod">
             {canSend && (
@@ -154,9 +229,31 @@ export function ChatPanel({ state, canSend, isMod, onSend, onClearError, onClose
   }
 
   return (
-    <aside className="chat" aria-label="Chat">
+    <aside
+      className="chat"
+      aria-label="Chat"
+      style={{ '--chat-w': `${size.width}px`, '--chat-h': `${size.height}px` } as CSSProperties}
+    >
+      <div
+        className="chat-resize"
+        role="separator"
+        aria-label="Resize chat (arrow keys; double-click to reset)"
+        title="Drag to resize · double-click to reset"
+        tabIndex={0}
+        onPointerDown={handleResizeStart}
+        onPointerMove={handleResizeMove}
+        onPointerUp={handleResizeEnd}
+        onPointerCancel={handleResizeEnd}
+        onDoubleClick={resetSize}
+        onKeyDown={handleResizeKey}
+      />
       <div className="chat-header">
-        <h2>Chat</h2>
+        <h2>
+          Chat
+          <span className="chat-count" title={state.members.join(', ')}>
+            {' '}· {state.members.length} here
+          </span>
+        </h2>
         <button type="button" className="link-button" onClick={onClose}>
           Leave
         </button>

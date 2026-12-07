@@ -18,6 +18,21 @@ const emailsEnabled = import.meta.env.VITE_EMAIL_CONFIRMATION !== 'off'
 
 type Mode = 'signin' | 'signup' | 'forgot'
 
+/**
+ * @eid.utexas.edu and @my.utexas.edu aren't mailboxes: UT forwards them to whatever inbox the
+ * student chose. That forwarding is currently unreliable (mail shows as delivered in Resend but
+ * often never arrives, or lands in spam). @utexas.edu addresses don't have this problem.
+ * TEMPORARY: remove the warning once UT forwarding is fixed.
+ */
+const FORWARDED_DOMAINS = ['@eid.utexas.edu', '@my.utexas.edu']
+
+function isForwardedAddress(email: string): boolean {
+  const e = email.trim().toLowerCase()
+  return FORWARDED_DOMAINS.some((d) => e.endsWith(d))
+}
+
+const FORWARDED_SPAM_TIP = "If it's not there, check the spam folder of the inbox your UT email forwards to."
+
 type Status =
   | { kind: 'idle' }
   | { kind: 'sending' }
@@ -86,14 +101,20 @@ export function LoginForm({ onLoggedIn, notice }: LoginFormProps) {
           onLoggedIn()
           return
         }
-        setStatus({ kind: 'sent', message: `Check ${email} for a link to confirm your account.` })
+        setStatus({
+          kind: 'sent',
+          message: `Check ${email} for a link to confirm your account.${isForwardedAddress(email) ? ` ${FORWARDED_SPAM_TIP}` : ''}`,
+        })
         return
       }
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo: window.location.origin,
       })
       if (error) throw error
-      setStatus({ kind: 'sent', message: `If ${email} has an account, a reset link is on its way.` })
+      setStatus({
+        kind: 'sent',
+        message: `If ${email} has an account, a reset link is on its way.${isForwardedAddress(email) ? ` ${FORWARDED_SPAM_TIP}` : ''}`,
+      })
     } catch (err) {
       setStatus({ kind: 'error', message: describeError(err) })
     }
@@ -166,6 +187,12 @@ export function LoginForm({ onLoggedIn, notice }: LoginFormProps) {
           </button>
         )}
       </span>
+      {mode !== 'signin' && emailsEnabled && isForwardedAddress(email) && (
+        <p className="login-hint" role="status">
+          Heads up: emails to @eid.utexas.edu and @my.utexas.edu addresses may not arrive right
+          now. Please use your @utexas.edu address instead.
+        </p>
+      )}
       {mode === 'signup' && !emailsEnabled && (
         <p className="login-legal">
           Password reset isn't available yet, so pick a password you'll remember.

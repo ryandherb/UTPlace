@@ -5,7 +5,8 @@ const MAX_LINES = 200
 
 export type ChatLine =
   | { kind: 'message'; id: string; name: string; badge?: ChatBadge; text: string; at: number }
-  | { kind: 'notice'; id: string; text: string; at: number }
+  /** `presence` marks join/part lines, which a small chat panel hides. */
+  | { kind: 'notice'; id: string; text: string; at: number; presence?: boolean }
 
 type ChatErrorMessage = Extract<ServerMessage, { type: 'chat-error' }>
 
@@ -38,8 +39,8 @@ export function isChatMessage(msg: ServerMessage): msg is ChatServerMessage {
 }
 
 let noticeSeq = 0
-function notice(text: string): ChatLine {
-  return { kind: 'notice', id: `notice-${++noticeSeq}`, text, at: Date.now() }
+function notice(text: string, presence = false): ChatLine {
+  return { kind: 'notice', id: `notice-${++noticeSeq}`, text, at: Date.now(), ...(presence && { presence }) }
 }
 
 function append(lines: ChatLine[], line: ChatLine): ChatLine[] {
@@ -96,13 +97,13 @@ function applyServer(state: ChatState, msg: ChatServerMessage): ChatState {
       return {
         ...state,
         members: sortedWith(state.members, msg.name),
-        lines: append(state.lines, notice(`${msg.name} has joined`)),
+        lines: append(state.lines, notice(`${msg.name} has joined`, true)),
       }
     case 'chat-part':
       return {
         ...state,
         members: state.members.filter((n) => n !== msg.name),
-        lines: append(state.lines, notice(`${msg.name} has left`)),
+        lines: append(state.lines, notice(`${msg.name} has left`, true)),
       }
     case 'chat-delete':
       return {
