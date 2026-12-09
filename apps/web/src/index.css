@@ -120,8 +120,9 @@ h1 {
 }
 
 .board-transform {
+  /* No will-change: a promoted layer is rasterized once and then stretched on the GPU,
+     which blurs the board when zoomed on mobile. */
   transform-origin: 0 0;
-  will-change: transform;
 }
 
 /* Outline around the board pixel under the cursor. */
