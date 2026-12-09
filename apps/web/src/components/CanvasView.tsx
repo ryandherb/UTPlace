@@ -41,7 +41,7 @@ interface Props {
  *
  * The <canvas> element is exactly width x height pixels (1 canvas px = 1 board pixel);
  * CSS scales it up with `image-rendering: pixelated` so it stays crisp.
- * Wheel zooms toward the cursor and dragging pans, via a CSS transform on a wrapper div.
+ * Wheel or a two-finger pinch zooms, and dragging pans, via a CSS transform on a wrapper div.
  */
 export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel, interactive = true, syncUrl = false }: Props) {
   // Before the first load, a 1x1 placeholder; nothing is drawn or clickable until data arrives.
@@ -58,6 +58,10 @@ export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel,
   // Active pointer drag; `moved` flips once it passes DRAG_THRESHOLD so the trailing click is ignored.
   const drag = useRef<{ id: number; startX: number; startY: number; lastX: number; lastY: number; moved: boolean } | null>(null)
   const suppressClick = useRef(false)
+  // Every pointer currently down on the board, for pinch zoom.
+  const pointers = useRef(new Map<number, { x: number; y: number }>())
+  // Active two-finger pinch: the two pointer ids and their last spread and midpoint.
+  const pinch = useRef<{ a: number; b: number; dist: number; midX: number; midY: number } | null>(null)
   // Board pixel under the cursor, drawn as an outline so the user sees where they'll paint.
   const [hovered, setHovered] = useState<{ x: number; y: number } | null>(null)
   // The board's untransformed position in the wrapper and its CSS width, for placing the hover box.
@@ -190,14 +194,67 @@ export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel,
         return { zoom, x: v.x + (e.clientX - rect.left) * k, y: v.y + (e.clientY - rect.top) * k }
       })
     }
+    // iOS Safari can still zoom the whole page on a pinch despite touch-action; stop it.
+    const stopGesture = (e: Event) => e.preventDefault()
     wrap.addEventListener('wheel', onWheel, { passive: false })
-    return () => wrap.removeEventListener('wheel', onWheel)
+    wrap.addEventListener('gesturestart', stopGesture)
+    wrap.addEventListener('gesturechange', stopGesture)
+    return () => {
+      wrap.removeEventListener('wheel', onWheel)
+      wrap.removeEventListener('gesturestart', stopGesture)
+      wrap.removeEventListener('gesturechange', stopGesture)
+    }
   }, [])
 
   function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    if (e.button !== 0 || drag.current) return
+    if (e.button !== 0) return
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pointers.current.size === 2 && !pinch.current) {
+      // A second finger turns the gesture into a pinch; it never ends in a tap.
+      const [[a, pa], [b, pb]] = [...pointers.current]
+      pinch.current = { a, b, dist: Math.hypot(pa.x - pb.x, pa.y - pb.y), midX: (pa.x + pb.x) / 2, midY: (pa.y + pb.y) / 2 }
+      drag.current = null
+      setDragging(false)
+      suppressClick.current = true
+      for (const id of [a, b]) {
+        try { e.currentTarget.setPointerCapture(id) } catch { /* pointer already gone */ }
+      }
+      clearHover()
+      return
+    }
+    if (drag.current || pinch.current) return
     drag.current = { id: e.pointerId, startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false }
     suppressClick.current = false
+  }
+
+  /** Zoom by the change in finger spread around the midpoint, and pan with the midpoint. */
+  function movePinch() {
+    const p = pinch.current
+    const pa = p && pointers.current.get(p.a)
+    const pb = p && pointers.current.get(p.b)
+    const wrap = wrapRef.current
+    const board = boardRef.current
+    if (!p || !pa || !pb || !wrap || !board) return
+    const dist = Math.hypot(pa.x - pb.x, pa.y - pb.y)
+    const midX = (pa.x + pb.x) / 2
+    const midY = (pa.y + pb.y) / 2
+    const factor = p.dist > 0 && dist > 0 ? dist / p.dist : 1
+    // The board's untransformed top-left in viewport px; view.x/y are offsets from it.
+    const wrapRect = wrap.getBoundingClientRect()
+    const originX = wrapRect.left + wrap.clientLeft + board.offsetLeft
+    const originY = wrapRect.top + wrap.clientTop + board.offsetTop
+    const ax = p.midX - originX
+    const ay = p.midY - originY
+    const dx = midX - p.midX
+    const dy = midY - p.midY
+    p.dist = dist
+    p.midX = midX
+    p.midY = midY
+    setView(v => {
+      const zoom = clamp(v.zoom * factor, MIN_ZOOM, MAX_ZOOM)
+      const k = 1 - zoom / v.zoom
+      return { zoom, x: v.x + (ax - v.x) * k + dx, y: v.y + (ay - v.y) * k + dy }
+    })
   }
 
   /** Viewport point -> board pixel, or null if it's off the board. */
@@ -223,6 +280,11 @@ export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel,
   }
 
   function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pinch.current) {
+      if (e.pointerId === pinch.current.a || e.pointerId === pinch.current.b) movePinch()
+      return
+    }
     updateHover(e)
     const d = drag.current
     if (!d || d.id !== e.pointerId) return
@@ -240,6 +302,20 @@ export function CanvasView({ ref: handleRef, canvas, onPixelClick, onHoverPixel,
   }
 
   function handlePointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    pointers.current.delete(e.pointerId)
+    const p = pinch.current
+    if (p) {
+      if (e.pointerId !== p.a && e.pointerId !== p.b) return
+      pinch.current = null
+      // A finger still down keeps panning, without a jump and without placing a pixel.
+      const rest = [...pointers.current][0]
+      if (rest) {
+        const [id, pos] = rest
+        drag.current = { id, startX: pos.x, startY: pos.y, lastX: pos.x, lastY: pos.y, moved: true }
+        setDragging(true)
+      }
+      return
+    }
     const d = drag.current
     if (!d || d.id !== e.pointerId) return
     suppressClick.current = d.moved
